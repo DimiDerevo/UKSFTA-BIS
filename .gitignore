@@ -303,3 +303,8 @@ BenchmarkDotNet.Artifacts/
 
 # Temporary inspect scripts
 _inspect_qm.csx
+
+# Build output and local tool data
+graphify-out/
+.claude/
+.vscode/
