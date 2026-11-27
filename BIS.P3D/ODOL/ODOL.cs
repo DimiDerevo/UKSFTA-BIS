@@ -32,7 +32,9 @@ namespace BIS.P3D.ODOL
 
         internal float[] ReadHeaderOnly(BinaryReaderEx input)
         {
-            Version = input.ReadInt32();
+            var rawVersion = input.ReadInt32();
+            input.IsVBS2 = rawVersion == 10043;
+            Version = input.IsVBS2 ? 43 : rawVersion;
             input.Version = Version;
 
             if (Version >= 44)

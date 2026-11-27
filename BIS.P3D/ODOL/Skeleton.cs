@@ -14,7 +14,7 @@ namespace BIS.P3D.ODOL
                     IsDiscrete = input.ReadBoolean();
                 }
                 SkeletonBoneNames = input.ReadArray(i => new SkeletonBoneName(i));
-                if (version > 40)
+                if (version > 40 && !input.IsVBS2)
                 {
                     PivotsNameObsolete = input.ReadAsciiz();
                 }

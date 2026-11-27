@@ -14,6 +14,7 @@ namespace BIS.Core.Streams
     {
         public bool UseCompressionFlag { get; set; }
         public bool UseLZOCompression { get; set; }
+        public bool IsVBS2 { get; set; }
         public bool AllowArrayTracking { get; set; } = true;
 
         //used to store file format versions (e.g. ODOL v60)
