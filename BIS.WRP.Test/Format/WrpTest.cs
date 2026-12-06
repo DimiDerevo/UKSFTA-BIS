@@ -73,5 +73,43 @@ namespace BIS.WRP.Test
             var editable = wrp.GetEditableWrp();
             Assert.Null(editable);
         }
+
+        [Fact]
+        public void EditableWrp_WriteAndRead_RoundtripsCleanly()
+        {
+            var src = new EditableWrp
+            {
+                LandRangeX = 2,
+                LandRangeY = 2,
+                TerrainRangeX = 2,
+                TerrainRangeY = 2,
+                CellSize = 10f,
+                Elevation = new[] { 1f, 2f, 3f, 4f },
+                MaterialIndex = new ushort[] { 0, 1, 0, 1 },
+                MatNames = new[] { "", "a3\\map_vr\\data\\vr.rvmat" },
+            };
+            src.Objects.Add(new EditableWrpObject
+            {
+                Model = "a3\\structures_f\\house.p3d",
+                ObjectID = 42,
+                Transform = new BIS.Core.Math.Matrix4P(System.Numerics.Matrix4x4.Identity),
+            });
+            src.Objects.Add(EditableWrpObject.Dummy);
+
+            using var ms = new MemoryStream();
+            using (var bw = new BinaryWriterEx(ms, true))
+                src.Write(bw);
+            ms.Position = 0;
+
+            var dst = new EditableWrp(ms);
+            Assert.Equal(2, dst.LandRangeX);
+            Assert.Equal(10f, dst.CellSize);
+            Assert.Equal(2, dst.MatNames.Length);
+            Assert.Equal(string.Empty, dst.MatNames[0]);
+            Assert.Equal("a3\\map_vr\\data\\vr.rvmat", dst.MatNames[1]);
+            Assert.Equal(1, dst.ObjectsCount);
+            Assert.Equal(42, dst.Objects[0].ObjectID);
+            Assert.False(float.IsNaN(dst.Objects[1].Transform.Matrix.M11));
+        }
     }
 }

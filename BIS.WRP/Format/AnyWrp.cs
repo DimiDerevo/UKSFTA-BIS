@@ -13,6 +13,10 @@ namespace BIS.WRP
         private EditableWrp editable;
         private IWrp wrp;
 
+        public OPRW Binarized => binarized;
+        public EditableWrp Editable => editable;
+        public bool IsBinarized => binarized != null;
+
         public int LandRangeX => wrp.LandRangeX;
 
         public int LandRangeY => wrp.LandRangeY;

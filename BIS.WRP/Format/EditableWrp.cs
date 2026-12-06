@@ -48,6 +48,7 @@ namespace BIS.WRP
             MatNames = new string[nMaterials];
             for (int i = 0; i < nMaterials; i++)
             {
+                MatNames[i] = string.Empty;
                 int len;
                 do
                 {
@@ -101,7 +102,7 @@ namespace BIS.WRP
         public string[] MatNames { get; set; }
         public List<EditableWrpObject> Objects { get; set; } = new List<EditableWrpObject>();
         IReadOnlyList<ushort> IWrp.MaterialIndex => MaterialIndex;
-        public int ObjectsCount => Objects.Count;
+        public int ObjectsCount => Objects.Count(o => !string.IsNullOrEmpty(o.Model));
 
         public IEnumerable<EditableWrpObject> GetNonDummyObjects() => Objects.TakeWhile(o => !string.IsNullOrEmpty(o.Model));
     }

@@ -538,4 +538,42 @@ public class CliTest : IDisposable
         Assert.Contains("\"\"there\"\"", bikbText);
         Assert.Contains("\"\\a3\\hi.wss\"", bikbText);
     }
+
+    [Fact]
+    public void WrpInfo_And_WrpConvert_Read8WvrEditableWrp()
+    {
+        var wrp = new BIS.WRP.EditableWrp
+        {
+            LandRangeX = 2,
+            LandRangeY = 2,
+            TerrainRangeX = 2,
+            TerrainRangeY = 2,
+            CellSize = 25f,
+            Elevation = new[] { 0f, 1f, 2f, 3f },
+            MaterialIndex = new ushort[] { 0, 0, 0, 0 },
+            MatNames = new[] { "" },
+        };
+        wrp.Objects.Add(new BIS.WRP.EditableWrpObject
+        {
+            Model = "a3\\box.p3d",
+            ObjectID = 1,
+            Transform = new BIS.Core.Math.Matrix4P(System.Numerics.Matrix4x4.Identity),
+        });
+        wrp.Objects.Add(BIS.WRP.EditableWrpObject.Dummy);
+
+        var wrpPath = Path.Combine(_tempDir, "mini.wrp");
+        using (var fs = File.Create(wrpPath))
+        using (var bw = new BIS.Core.Streams.BinaryWriterEx(fs))
+            wrp.Write(bw);
+
+        var infoOut = RunCli($"wrp info \"{wrpPath}\"");
+        Assert.Contains("8WVR (editable)", infoOut);
+        Assert.Contains("LandRange:", infoOut);
+        Assert.Contains("25", infoOut);
+
+        var convPath = Path.Combine(_tempDir, "mini_out.wrp");
+        var convOut = RunCli($"wrp convert \"{wrpPath}\" -o \"{convPath}\"");
+        Assert.Contains("8WVR Output:", convOut);
+        Assert.True(File.Exists(convPath));
+    }
 }

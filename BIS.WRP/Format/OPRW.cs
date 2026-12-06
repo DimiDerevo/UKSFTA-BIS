@@ -29,6 +29,7 @@ namespace BIS.WRP
         public byte[] PrimTexIndex { get; private set; } //coord to primary texture mapping
         public float[] Elevation { get; private set; }
         public string[] MatNames { get; private set; }
+        public byte[] MatFlags { get; private set; } = Array.Empty<byte>();
         public string[] Models { get; private set; }
         public StaticEntityInfo[] EntityInfos { get; private set; }
         public QuadTree<int> ObjectOffsets { get; private set; }
@@ -45,6 +46,9 @@ namespace BIS.WRP
         {
 
         }
+
+        public static bool IsOPRW(ReadOnlySpan<byte> data) =>
+            data.Length >= 4 && data[0] == (byte)'O' && data[1] == (byte)'P' && data[2] == (byte)'R' && data[3] == (byte)'W';
 
         public OPRW(Stream s)
         {
@@ -132,11 +136,11 @@ namespace BIS.WRP
 
             var nMaterials = input.ReadInt32();
             MatNames = new string[nMaterials];
-            var major = new byte[nMaterials];
+            MatFlags = new byte[nMaterials];
             for (int i = 0; i < nMaterials; i++)
             {
                 MatNames[i] = input.ReadAsciiz();
-                major[i] = input.ReadByte();
+                MatFlags[i] = input.ReadByte();
             }
 
             Models = input.ReadStringArray();

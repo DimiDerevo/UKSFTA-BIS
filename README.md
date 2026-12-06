@@ -18,13 +18,13 @@ suite, enabling model forensics, auditing, and automated processing.
 
 - **Comprehensive Format Support**:
   - **P3D (ODOL/MLOD)**: Full parsing, validation, and `ODOL`→`MLOD` debinarisation (v73–v75) with `model.cfg` and embedded `.rvmat` reconstruction.
-  - **PBO**: Archive management, extraction with automatic debinarisation (`config.bin`, `.rvmat`/`.bisurf`/`.bikb`/`.sqm`/`.fsm`/`.ext`/`.cfg`/`.hpp`/`.biproj`, `ODOL` `.p3d`, `BMTR` `.rtm`) and sidecars, validation, and obfuscation reversal.
+  - **PBO**: Archive management, extraction with automatic debinarisation (`config.bin`, `.rvmat`/`.bisurf`/`.bikb`/`.sqm`/`.fsm`/`.ext`/`.cfg`/`.hpp`/`.biproj`, `ODOL` `.p3d`, `BMTR` `.rtm`, `OPRW` `.wrp`) and sidecars, validation, and obfuscation reversal.
   - **PAA/PAC**: Texture conversion and manipulation (+ standalone encoder).
   - **EBO**: Enfusion Binary Object (Reforger) format.
   - **PAK**: Enfusion PAK archive format (Reforger / DayZ).
   - **RTM**: Skeletal animation parsing (`RTM_0101`, `RTM_MDAT`, `BMTR`) and `BMTR`→`RTM` debinarisation with `.rtm.cfg` metadata extraction.
   - **SQFC**: Compiled SQF script analysis.
-  - **WRP/OPRW**: World configuration and terrain object parsing.
+  - **WRP/OPRW**: World/terrain parsing (`OPRW`/`8WVR`) and `OPRW`→`8WVR` debinarisation with `.wrp.cfg` sidecar extraction.
   - **ALB**: Bytecode analysis for Arma scripting.
   - **BISign**: Public-key signature and bikey handling.
 - **Modern Infrastructure**:
@@ -175,7 +175,7 @@ projects:
 | `BIS.PAK` | Enfusion PAK archive format (Reforger / DayZ) |
 | `BIS.RTM` | Skeletal animation parsing (`RTM_0101`/`RTM_MDAT`/`BMTR`) and debinarisation |
 | `BIS.SQFC` | Compiled SQF bytecode analysis |
-| `BIS.WRP` | World / terrain object configuration parsing |
+| `BIS.WRP` | World / terrain parsing (`OPRW`/`8WVR`) and debinarisation |
 | `BIS.ALB` | Arla bytecode analysis |
 | `BIS.Sign` | BIS public-key signature reading and generation |
 | `BIS.SQF` | SQF tokenizer, Pratt parser, linter (20 rules), formatter |
@@ -270,6 +270,10 @@ bis p3d convert model.p3d -o converted.p3d --no-sidecars
 bis rtm info anim.rtm
 bis rtm convert anim.rtm -o converted.rtm --model-cfg model.cfg
 
+# Inspect and convert terrains
+bis wrp info world.wrp
+bis wrp convert world.wrp -o editable.wrp
+
 # Analyse textures
 bis paa analyze texture.paa
 bis paa suggest texture.paa
@@ -292,6 +296,9 @@ debinarise supported formats and rebuild companion files for re-binarisation:
 - **RTM (`BMTR` → `RTM_0101` + `RTM_MDAT`)**: Reconstructs world-space bone
   keyframes using extracted `model.cfg` skeletons or `OFP2_ManSkeleton`, and
   writes companion `.rtm.cfg` metadata files.
+- **WRP (`OPRW` → `8WVR`)**: Converts binarised terrains to editable `8WVR`
+  and writes companion `.wrp.cfg` metadata files (peaks, static entities,
+  road networks, and material flags).
 
 Pass `--no-sidecars` to skip `model.cfg`, embedded `.rvmat`, and `.rtm.cfg`
 generation, or `--keep-binarized` on `pbo extract` to extract without format

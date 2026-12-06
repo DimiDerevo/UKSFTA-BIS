@@ -10,12 +10,8 @@ namespace BIS.WRP
         public static EditableWrpObject Dummy = new EditableWrpObject()
         {
             Model = "",
-            ObjectID = int.MaxValue,
-            Transform = new Matrix4P(new Matrix4x4(
-                        float.NaN, float.NaN, float.NaN, 0f,
-                        float.NaN, float.NaN, float.NaN, 0f,
-                        float.NaN, float.NaN, float.NaN, 0f,
-                        float.NaN, float.NaN, float.NaN, 1f))
+            ObjectID = -1,
+            Transform = new Matrix4P(Matrix4x4.Identity)
         };
 
         public EditableWrpObject()

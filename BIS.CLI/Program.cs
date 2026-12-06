@@ -125,6 +125,12 @@ var root = new RootCommand("BIS file format CLI tool")
         {
             new Argument<FileInfo>("path", "Path to .wrp file").ExistingOnly(),
         },
+        new Command("convert", "Debinarize an OPRW .wrp terrain to editable 8WVR (+ .wrp.cfg)")
+        {
+            new Argument<FileInfo>("path", "Path to .wrp file").ExistingOnly(),
+            new Option<FileInfo?>(["--output", "-o"], "Output .wrp path (default: <name>.debin.wrp)"),
+            new Option<bool>(["--no-sidecars"], "Do not write companion .wrp.cfg metadata file"),
+        },
     },
     new Command("rtm", "RTM animation operations")
     {
@@ -268,6 +274,7 @@ foreach (var cmd in root.Children.OfType<Command>())
                             GetOptVal<bool>(sub, parse, "--check"));
                         break;
                     case "wrp info": HandleWRPInfo(GetFileArg(sub.Arguments.First(), parse).FullName); break;
+                    case "wrp convert": HandleWRPConvert(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo?>(sub, parse, "--output"), !GetOptVal<bool>(sub, parse, "--no-sidecars")); break;
                     case "rtm info": HandleRTMInfo(GetFileArg(sub.Arguments.First(), parse).FullName); break;
                     case "rtm convert": HandleRTMConvert(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo?>(sub, parse, "--output"), GetOptVal<FileInfo?>(sub, parse, "--model-cfg"), GetOptVal<FileInfo?>(sub, parse, "--pivots"), !GetOptVal<bool>(sub, parse, "--no-sidecars")); break;
                     case "pak list": HandlePAKList(GetFileArg(sub.Arguments.First(), parse).FullName); break;
@@ -1445,6 +1452,7 @@ static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, stri
             || entryName.EndsWith(".biproj", StringComparison.OrdinalIgnoreCase));
         bool isP3D = !keepBinarized && entryName.EndsWith(".p3d", StringComparison.OrdinalIgnoreCase);
         bool isRTM = !keepBinarized && entryName.EndsWith(".rtm", StringComparison.OrdinalIgnoreCase);
+        bool isWRP = !keepBinarized && entryName.EndsWith(".wrp", StringComparison.OrdinalIgnoreCase);
         bool isModelCfg = entryName.EndsWith("model.cfg", StringComparison.OrdinalIgnoreCase);
 
         // Rename files that get converted
@@ -1455,7 +1463,7 @@ static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, stri
         var path = Path.Combine(outDir, outputName);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
-        if (isConfigBin || isRapTextCandidate || isP3D || isRTM || isModelCfg)
+        if (isConfigBin || isRapTextCandidate || isP3D || isRTM || isWRP || isModelCfg)
         {
             byte[] rawBytes;
             if (modifiedData.TryGetValue(i, out var mod))
@@ -1493,6 +1501,31 @@ static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, stri
             else if (isRTM)
             {
                 pendingRtms.Add((path, rawBytes));
+            }
+            else if (isWRP)
+            {
+                if (BIS.WRP.OPRW.IsOPRW(rawBytes))
+                {
+                    try
+                    {
+                        using var ms = new MemoryStream(rawBytes);
+                        var oprw = new BIS.WRP.OPRW(ms);
+                        var editable = oprw.ToEditableWrp();
+                        using (var fs = File.Create(path))
+                        using (var bw = new BinaryWriterEx(fs))
+                            editable.Write(bw);
+                        if (sidecars && !File.Exists(path + ".cfg"))
+                            File.WriteAllText(path + ".cfg", BIS.WRP.Conversion.WrpSidecarExtractor.SerializeSidecar(oprw), new System.Text.UTF8Encoding(false));
+                    }
+                    catch
+                    {
+                        File.WriteAllBytes(path, rawBytes);
+                    }
+                }
+                else
+                {
+                    File.WriteAllBytes(path, rawBytes);
+                }
             }
             else
             {
@@ -1945,16 +1978,62 @@ static void HandleConfigSerialize(string path, FileInfo output)
 static void HandleWRPInfo(string path)
 {
     var wrp = new AnyWrp();
-    wrp.Read(new BinaryReaderEx(File.OpenRead(path)));
+    using (var fs = File.OpenRead(path))
+        wrp.Read(new BinaryReaderEx(fs));
 
     Terminal.Card("wrp info", t =>
     {
         t.AddRow(new Markup($"  [bold grey]File:[/]         {Terminal.MarkupEncode(Path.GetFileName(path))}"));
+        t.AddRow(new Markup($"  [bold grey]Format:[/]       {(wrp.Binarized != null ? $"OPRW v{wrp.Binarized.Version} (binarized)" : "8WVR (editable)")}"));
+        if (wrp.Binarized != null && wrp.Binarized.AppID != 0)
+            t.AddRow(new Markup($"  [bold grey]AppID:[/]        {wrp.Binarized.AppID}"));
         t.AddRow(new Markup($"  [bold grey]LandRange:[/]    {wrp.LandRangeX} × {wrp.LandRangeY}"));
         t.AddRow(new Markup($"  [bold grey]TerrainRange:[/] {wrp.TerrainRangeX} × {wrp.TerrainRangeY}"));
         t.AddRow(new Markup($"  [bold grey]CellSize:[/]     {wrp.CellSize}"));
         t.AddRow(new Markup($"  [bold grey]MatNames:[/]     {wrp.MatNames.Length}"));
         t.AddRow(new Markup($"  [bold grey]Objects:[/]      {Terminal.FormatCount(wrp.ObjectsCount)}"));
+        if (wrp.Binarized != null)
+        {
+            t.AddRow(new Markup($"  [bold grey]Peaks:[/]        {Terminal.FormatCount(wrp.Binarized.Mountains?.Length ?? 0)}"));
+            t.AddRow(new Markup($"  [bold grey]Entities:[/]     {Terminal.FormatCount(wrp.Binarized.EntityInfos?.Length ?? 0)}"));
+        }
+    });
+}
+
+static void HandleWRPConvert(string path, FileInfo? output, bool sidecars)
+{
+    var wrp = new AnyWrp();
+    using (var fs = File.OpenRead(path))
+        wrp.Read(new BinaryReaderEx(fs));
+
+    var editable = wrp.GetEditableWrp();
+    string outPath = output?.FullName ?? Path.Combine(
+        Path.GetDirectoryName(path) ?? ".",
+        Path.GetFileNameWithoutExtension(path) + ".debin.wrp");
+
+    var outDir = Path.GetDirectoryName(outPath);
+    if (!string.IsNullOrEmpty(outDir))
+        Directory.CreateDirectory(outDir);
+
+    using (var outFs = File.Create(outPath))
+    using (var bw = new BinaryWriterEx(outFs))
+        editable.Write(bw);
+
+    string? sidecarPath = null;
+    if (sidecars && wrp.Binarized != null)
+    {
+        sidecarPath = outPath + ".cfg";
+        File.WriteAllText(sidecarPath, BIS.WRP.Conversion.WrpSidecarExtractor.SerializeSidecar(wrp.Binarized), new System.Text.UTF8Encoding(false));
+    }
+
+    Terminal.Card("wrp convert", t =>
+    {
+        t.AddRow(new Markup($"  [bold grey]8WVR Output:[/]  [green]{Terminal.MarkupEncode(outPath)}[/]"));
+        t.AddRow(new Markup($"  [bold grey]Terrain:[/]      {editable.TerrainRangeX} × {editable.TerrainRangeY} (cell {editable.CellSize})"));
+        t.AddRow(new Markup($"  [bold grey]Materials:[/]    {editable.MatNames.Length}"));
+        t.AddRow(new Markup($"  [bold grey]Objects:[/]      {Terminal.FormatCount(editable.ObjectsCount)}"));
+        if (sidecarPath != null)
+            t.AddRow(new Markup($"  [bold grey].wrp.cfg:[/]     [green]{Terminal.MarkupEncode(sidecarPath)}[/]"));
     });
 }
 
