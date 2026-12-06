@@ -289,4 +289,184 @@ public class CliTest : IDisposable
         var formattedContent = File.ReadAllText(Path.Combine(extractDir, "test.sqf"));
         Assert.Contains("1 + 2", formattedContent);
     }
+
+    [Fact]
+    public void P3dConvert_OdolToMlod_WritesRvmatSidecar_AndHonorsNoSidecars()
+    {
+        var points = new[]
+        {
+            new BIS.P3D.MLOD.Point(new BIS.Core.Math.Vector3P(0, 0, 0), BIS.P3D.MLOD.PointFlags.NONE),
+            new BIS.P3D.MLOD.Point(new BIS.Core.Math.Vector3P(1, 0, 0), BIS.P3D.MLOD.PointFlags.NONE),
+            new BIS.P3D.MLOD.Point(new BIS.Core.Math.Vector3P(0, 1, 0), BIS.P3D.MLOD.PointFlags.NONE),
+        };
+        var normals = new[]
+        {
+            new BIS.Core.Math.Vector3P(0, 0, 1),
+            new BIS.Core.Math.Vector3P(0, 0, 1),
+            new BIS.Core.Math.Vector3P(0, 0, 1),
+        };
+        var verts = new[]
+        {
+            new BIS.P3D.MLOD.Vertex(0, 0, 0, 0),
+            new BIS.P3D.MLOD.Vertex(1, 0, 1, 0),
+            new BIS.P3D.MLOD.Vertex(2, 0, 0, 1),
+            new BIS.P3D.MLOD.Vertex(0, 0, 0, 0),
+        };
+        var face = new BIS.P3D.MLOD.Face(3, verts, BIS.P3D.MLOD.FaceFlags.DEFAULT, "data/t.paa", "mymod/data/mat.rvmat");
+        var lod = new BIS.P3D.MLOD.P3DM_LOD(1f, points, normals, new[] { face }, new BIS.P3D.MLOD.Tagg[] { new BIS.P3D.MLOD.EOFTagg() });
+        var odol = BIS.P3D.Conversion.MLOD2ODOL.Convert(new BIS.P3D.MLOD.MLOD(new[] { lod }));
+
+        var odolPath = Path.Combine(_tempDir, "model.p3d");
+        using (var fs = File.Create(odolPath))
+        {
+            odol.Write(new BIS.Core.Streams.BinaryWriterEx(fs));
+        }
+
+        var withSidecarsOut = Path.Combine(_tempDir, "out_with", "model.mlod");
+        Directory.CreateDirectory(Path.GetDirectoryName(withSidecarsOut)!);
+        RunCli($"p3d convert \"{odolPath}\" -o \"{withSidecarsOut}\"");
+        Assert.True(File.Exists(withSidecarsOut));
+        Assert.True(File.Exists(Path.Combine(_tempDir, "out_with", "mymod", "data", "mat.rvmat")));
+
+        var noSidecarsOut = Path.Combine(_tempDir, "out_without", "model.mlod");
+        Directory.CreateDirectory(Path.GetDirectoryName(noSidecarsOut)!);
+        RunCli($"p3d convert \"{odolPath}\" -o \"{noSidecarsOut}\" --no-sidecars");
+        Assert.True(File.Exists(noSidecarsOut));
+        Assert.False(File.Exists(Path.Combine(_tempDir, "out_without", "mymod", "data", "mat.rvmat")));
+    }
+
+    [Fact]
+    public void PboExtract_UnmodifiedConfigBinAndOdol_DerapifiesAndExtractsSidecars()
+    {
+        var srcDir = Path.Combine(_tempDir, "src_pbo");
+        Directory.CreateDirectory(srcDir);
+
+        // Create rapified config.bin that does not reference any path (so reference updater leaves it unmodified)
+        var tokens = BIS.Core.Config.ConfigTokenizer.Tokenize("class CfgPatches { class TestMod { units[] = {}; }; };", "config.cpp");
+        var paramFile = new BIS.Core.Config.ConfigParser().Parse(tokens);
+        using (var fs = File.Create(Path.Combine(srcDir, "config.bin")))
+        {
+            paramFile.Write(new BIS.Core.Streams.BinaryWriterEx(fs));
+        }
+
+        // Create ODOL p3d with embedded rvmat
+        var points = new[]
+        {
+            new BIS.P3D.MLOD.Point(new BIS.Core.Math.Vector3P(0, 0, 0), BIS.P3D.MLOD.PointFlags.NONE),
+            new BIS.P3D.MLOD.Point(new BIS.Core.Math.Vector3P(1, 0, 0), BIS.P3D.MLOD.PointFlags.NONE),
+            new BIS.P3D.MLOD.Point(new BIS.Core.Math.Vector3P(0, 1, 0), BIS.P3D.MLOD.PointFlags.NONE),
+        };
+        var normals = new[]
+        {
+            new BIS.Core.Math.Vector3P(0, 0, 1),
+            new BIS.Core.Math.Vector3P(0, 0, 1),
+            new BIS.Core.Math.Vector3P(0, 0, 1),
+        };
+        var verts = new[]
+        {
+            new BIS.P3D.MLOD.Vertex(0, 0, 0, 0),
+            new BIS.P3D.MLOD.Vertex(1, 0, 1, 0),
+            new BIS.P3D.MLOD.Vertex(2, 0, 0, 1),
+            new BIS.P3D.MLOD.Vertex(0, 0, 0, 0),
+        };
+        var face = new BIS.P3D.MLOD.Face(3, verts, BIS.P3D.MLOD.FaceFlags.DEFAULT, "t.paa", "test_mod/data/box.rvmat");
+        var lod = new BIS.P3D.MLOD.P3DM_LOD(1f, points, normals, new[] { face }, new BIS.P3D.MLOD.Tagg[] { new BIS.P3D.MLOD.EOFTagg() });
+        var odol = BIS.P3D.Conversion.MLOD2ODOL.Convert(new BIS.P3D.MLOD.MLOD(new[] { lod }));
+        using (var fs = File.Create(Path.Combine(srcDir, "box.p3d")))
+        {
+            odol.Write(new BIS.Core.Streams.BinaryWriterEx(fs));
+        }
+
+        var pboPath = Path.Combine(_tempDir, "mod.pbo");
+        RunCli($"pbo pack \"{srcDir}\" -o \"{pboPath}\" -p test_mod");
+
+        var extractDir = Path.Combine(_tempDir, "ext");
+        RunCli($"pbo extract \"{pboPath}\" -o \"{extractDir}\"");
+
+        var configCpp = Path.Combine(extractDir, "config.cpp");
+        Assert.True(File.Exists(configCpp));
+        var configText = File.ReadAllText(configCpp);
+        Assert.Contains("CfgPatches", configText);
+
+        var extractedP3d = File.ReadAllBytes(Path.Combine(extractDir, "box.p3d"));
+        Assert.Equal("MLOD", System.Text.Encoding.ASCII.GetString(extractedP3d, 0, 4));
+        Assert.True(File.Exists(Path.Combine(extractDir, "data", "box.rvmat")));
+
+        var keepDir = Path.Combine(_tempDir, "ext_keep");
+        RunCli($"pbo extract \"{pboPath}\" -o \"{keepDir}\" --keep-binarized");
+        Assert.True(File.Exists(Path.Combine(keepDir, "config.bin")));
+        Assert.False(File.Exists(Path.Combine(keepDir, "config.cpp")));
+        var keptP3d = File.ReadAllBytes(Path.Combine(keepDir, "box.p3d"));
+        Assert.Equal("ODOL", System.Text.Encoding.ASCII.GetString(keptP3d, 0, 4));
+    }
+
+    [Fact]
+    public void PboExtract_A3Prefix_ExtractsOwnRvmatButSkipsDefault()
+    {
+        var srcDir = Path.Combine(_tempDir, "src_a3");
+        Directory.CreateDirectory(srcDir);
+
+        var points = new[]
+        {
+            new BIS.P3D.MLOD.Point(new BIS.Core.Math.Vector3P(0, 0, 0), BIS.P3D.MLOD.PointFlags.NONE),
+            new BIS.P3D.MLOD.Point(new BIS.Core.Math.Vector3P(1, 0, 0), BIS.P3D.MLOD.PointFlags.NONE),
+            new BIS.P3D.MLOD.Point(new BIS.Core.Math.Vector3P(0, 1, 0), BIS.P3D.MLOD.PointFlags.NONE),
+        };
+        var normals = new[]
+        {
+            new BIS.Core.Math.Vector3P(0, 0, 1),
+            new BIS.Core.Math.Vector3P(0, 0, 1),
+            new BIS.Core.Math.Vector3P(0, 0, 1),
+        };
+        var verts = new[]
+        {
+            new BIS.P3D.MLOD.Vertex(0, 0, 0, 0),
+            new BIS.P3D.MLOD.Vertex(1, 0, 1, 0),
+            new BIS.P3D.MLOD.Vertex(2, 0, 0, 1),
+            new BIS.P3D.MLOD.Vertex(0, 0, 0, 0),
+        };
+        var faces = new[]
+        {
+            new BIS.P3D.MLOD.Face(3, verts, BIS.P3D.MLOD.FaceFlags.DEFAULT, "t.paa", "a3/test_pkg/data/own.rvmat"),
+            new BIS.P3D.MLOD.Face(3, verts, BIS.P3D.MLOD.FaceFlags.DEFAULT, "t.paa", "a3/data_f/default.rvmat"),
+        };
+        var lod = new BIS.P3D.MLOD.P3DM_LOD(1f, points, normals, faces, new BIS.P3D.MLOD.Tagg[] { new BIS.P3D.MLOD.EOFTagg() });
+        var odol = BIS.P3D.Conversion.MLOD2ODOL.Convert(new BIS.P3D.MLOD.MLOD(new[] { lod }));
+        using (var fs = File.Create(Path.Combine(srcDir, "item.p3d")))
+        {
+            odol.Write(new BIS.Core.Streams.BinaryWriterEx(fs));
+        }
+
+        var pboPath = Path.Combine(_tempDir, "a3_pkg.pbo");
+        RunCli($"pbo pack \"{srcDir}\" -o \"{pboPath}\" -p a3\\test_pkg");
+
+        var extractDir = Path.Combine(_tempDir, "ext_a3");
+        RunCli($"pbo extract \"{pboPath}\" -o \"{extractDir}\"");
+
+        Assert.True(File.Exists(Path.Combine(extractDir, "data", "own.rvmat")));
+        Assert.False(File.Exists(Path.Combine(extractDir, "a3", "data_f", "default.rvmat")));
+    }
+
+    [Fact]
+    public void RtmInfo_ReadsMdatAndRtm0101()
+    {
+        var rtm = new BIS.RTM.RTM(
+            new BIS.Core.Math.Vector3P(0, 0, 2f),
+            new[] { "pelvis" },
+            new[] { 0f, 0.5f },
+            new BIS.Core.Math.Matrix4P[,]
+            {
+                { new BIS.Core.Math.Matrix4P(System.Numerics.Matrix4x4.Identity) },
+                { new BIS.Core.Math.Matrix4P(System.Numerics.Matrix4x4.Identity) },
+            },
+            new[] { new KeyValuePair<string, string>("walkcycles", "1") },
+            new[] { (0.25f, "stepSound", "left") });
+
+        var rtmPath = Path.Combine(_tempDir, "test_mdat.rtm");
+        rtm.WriteToFile(rtmPath);
+
+        var output = RunCli($"rtm info \"{rtmPath}\"");
+        Assert.Contains("RTM_MDAT + RTM_0101", output);
+        Assert.Contains("walkcycles=1", output);
+    }
 }

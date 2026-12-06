@@ -17,6 +17,7 @@ using BIS.PBO.Deobfuscator;
 using BIS.PBO.Deobfuscator.Profiles.Specialized;
 using BIS.WRP;
 using BIS.RTM;
+using BIS.RTM.Conversion;
 using BIS.PAK;
 using BIS.PAK.Models;
 using BIS.ALB;
@@ -40,6 +41,8 @@ var root = new RootCommand("BIS file format CLI tool")
         {
             new Argument<FileInfo>("path", "Path to .p3d file").ExistingOnly(),
             new Option<FileInfo?>(["--output", "-o"], "Output path"),
+            new Option<bool>(["--no-sidecars"], "ODOL→MLOD: do not write model.cfg and embedded .rvmat files"),
+            new Option<DirectoryInfo?>(["--rvmat-root"], "ODOL→MLOD: root folder for embedded .rvmat files (default: output folder)"),
         },
         new Command("roundtrip", "Round-trip to verify conversion")
         {
@@ -88,6 +91,8 @@ var root = new RootCommand("BIS file format CLI tool")
             new Option<bool>(["--export-blender", "-b"], "Export models as Blender scripts with PNG textures alongside extracted files"),
             new Option<FileInfo?>(["--retx"], "JSON remap config for batch re-texturing all .p3d models after extraction"),
             new Option<FileInfo?>(["--model-cfg"], "Path to model.cfg for skeleton/armature import"),
+            new Option<bool>(["--no-sidecars"], "Do not rebuild model.cfg and embedded .rvmat files from binarized .p3d"),
+            new Option<bool>(["--keep-binarized"], "Keep .p3d, config.bin and .rvmat in binarized format while still deobfuscating paths"),
         },
         new Command("pack", "Pack a directory into a PBO file")
         {
@@ -117,6 +122,14 @@ var root = new RootCommand("BIS file format CLI tool")
         new Command("info", "Show RTM animation info")
         {
             new Argument<FileInfo>("path", "Path to .rtm file").ExistingOnly(),
+        },
+        new Command("convert", "Debinarize a BMTR .rtm animation to RTM_0101 (+ RTM_MDAT / .rtm.cfg)")
+        {
+            new Argument<FileInfo>("path", "Path to .rtm file").ExistingOnly(),
+            new Option<FileInfo?>(["--output", "-o"], "Output .rtm path (default: <name>.debin.rtm)"),
+            new Option<FileInfo?>(["--model-cfg"], "Path to model.cfg for skeleton hierarchy"),
+            new Option<FileInfo?>(["--pivots"], "Path to pivots .p3d (e.g. ManSkeleton_Pivots.p3d)"),
+            new Option<bool>(["--no-sidecars"], "Do not write companion .rtm.cfg metadata file"),
         },
     },
     new Command("pak", "PAK archive operations")
@@ -201,14 +214,14 @@ foreach (var cmd in root.Children.OfType<Command>())
                 {
                     case "p3d validate": HandleP3DValidate(GetFileArg(sub.Arguments.First(), parse).FullName); break;
                     case "p3d info": HandleP3DInfo(GetFileArg(sub.Arguments.First(), parse).FullName); break;
-                    case "p3d convert": HandleP3DConvert(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo?>(sub, parse, "--output")); break;
+                    case "p3d convert": HandleP3DConvert(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo?>(sub, parse, "--output"), !GetOptVal<bool>(sub, parse, "--no-sidecars"), GetOptVal<DirectoryInfo?>(sub, parse, "--rvmat-root")); break;
                     case "p3d roundtrip": HandleP3DRoundtrip(GetFileArg(sub.Arguments.First(), parse).FullName); break;
                     case "p3d export": HandleP3DExport(GetPathArg(sub.Arguments.First(), parse), GetOptVal<DirectoryInfo?>(sub, parse, "--output"), GetOptVal<FileInfo?>(sub, parse, "--model-cfg")); break;
                     case "p3d retx": HandleP3DRetexture(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo>(sub, parse, "--remap"), GetOptVal<FileInfo?>(sub, parse, "--output"), GetOptVal<DirectoryInfo?>(sub, parse, "--texture-dir"), GetOptVal<string?>(sub, parse, "--lod")); break;
                     case "paa analyze": HandlePAAAnalyze(GetFileArg(sub.Arguments.First(), parse).FullName); break;
                     case "paa suggest": HandlePAASuggest(GetFileArg(sub.Arguments.First(), parse).FullName); break;
                     case "pbo list": HandlePBOList(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<bool>(sub, parse, "--raw")); break;
-                    case "pbo extract": HandlePBOExtract(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<DirectoryInfo?>(sub, parse, "--output-dir"), GetOptVal<bool>(sub, parse, "--raw"), GetOptVal<bool>(sub, parse, "--match-textures"), GetOptVal<bool>(sub, parse, "--export-blender"), GetOptVal<bool>(sub, parse, "--fuzzy-match"), GetOptVal<FileInfo?>(sub, parse, "--retx"), GetOptVal<FileInfo?>(sub, parse, "--model-cfg")); break;
+                    case "pbo extract": HandlePBOExtract(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<DirectoryInfo?>(sub, parse, "--output-dir"), GetOptVal<bool>(sub, parse, "--raw"), GetOptVal<bool>(sub, parse, "--match-textures"), GetOptVal<bool>(sub, parse, "--export-blender"), GetOptVal<bool>(sub, parse, "--fuzzy-match"), GetOptVal<FileInfo?>(sub, parse, "--retx"), GetOptVal<FileInfo?>(sub, parse, "--model-cfg"), !GetOptVal<bool>(sub, parse, "--no-sidecars"), GetOptVal<bool>(sub, parse, "--keep-binarized")); break;
                     case "pbo pack": HandlePBOPack(GetDirArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo>(sub, parse, "--output"), GetOptVal<string?>(sub, parse, "--prefix"), GetOptVal<bool>(sub, parse, "--compress")); break;
                     case "config serialize": HandleConfigSerialize(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo>(sub, parse, "--output")); break;
                     case "lint config":
@@ -245,6 +258,7 @@ foreach (var cmd in root.Children.OfType<Command>())
                         break;
                     case "wrp info": HandleWRPInfo(GetFileArg(sub.Arguments.First(), parse).FullName); break;
                     case "rtm info": HandleRTMInfo(GetFileArg(sub.Arguments.First(), parse).FullName); break;
+                    case "rtm convert": HandleRTMConvert(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo?>(sub, parse, "--output"), GetOptVal<FileInfo?>(sub, parse, "--model-cfg"), GetOptVal<FileInfo?>(sub, parse, "--pivots"), !GetOptVal<bool>(sub, parse, "--no-sidecars")); break;
                     case "pak list": HandlePAKList(GetFileArg(sub.Arguments.First(), parse).FullName); break;
                     case "ebo info": HandleEBOInfo(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<string?>(sub, parse, "--rc4-key")); break;
                     case "alb info": HandleALBInfo(GetFileArg(sub.Arguments.First(), parse).FullName); break;
@@ -855,7 +869,7 @@ static void HandleP3DInfo(string path)
     });
 }
 
-static void HandleP3DConvert(string path, FileInfo? output)
+static void HandleP3DConvert(string path, FileInfo? output, bool sidecars = true, DirectoryInfo? rvmatRoot = null)
 {
     using var stream = File.OpenRead(path);
     var p3d = new BIS.P3D.P3D(stream);
@@ -869,6 +883,35 @@ static void HandleP3DConvert(string path, FileInfo? output)
             mlod.WriteToFile(outPath, true);
             t.AddRow(new Markup($"  ODOL → MLOD:  [green]{Terminal.MarkupEncode(outPath)}[/]"));
             t.AddRow(new Markup($"  LODs:         {mlod.Lods.Length}"));
+
+            if (sidecars)
+            {
+                var outDir = Path.GetDirectoryName(Path.GetFullPath(outPath)) ?? ".";
+                var cfgText = ModelCfgBuilder.Extract(path, p3d.ODOL);
+                if (cfgText != null)
+                {
+                    // Arma reads <model>.cfg first, then model.cfg. Do not overwrite an existing model.cfg.
+                    var cfgPath = Path.Combine(outDir, "model.cfg");
+                    if (File.Exists(cfgPath))
+                        cfgPath = Path.Combine(outDir, Path.GetFileNameWithoutExtension(path) + ".cfg");
+                    File.WriteAllText(cfgPath, cfgText);
+                    t.AddRow(new Markup($"  model.cfg:    [green]{Terminal.MarkupEncode(cfgPath)}[/]"));
+                }
+
+                var root = rvmatRoot?.FullName ?? outDir;
+                int written = 0;
+                foreach (var (matPath, mat) in RvmatExtractor.CollectMaterials(p3d.ODOL))
+                {
+                    if (IsSyntheticMaterial(matPath)) continue;
+                    var target = SafeCombine(root, matPath);
+                    if (target == null || File.Exists(target)) continue;
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.WriteAllText(target, RvmatExtractor.Serialize(mat));
+                    written++;
+                }
+                if (written > 0)
+                    t.AddRow(new Markup($"  .rvmat:       [green]{written}[/] written under {Terminal.MarkupEncode(root)}"));
+            }
         }
         else if (p3d.MLOD != null)
         {
@@ -1158,7 +1201,7 @@ static void HandlePBOList(string path, bool raw)
     });
 }
 
-static void HandlePBOExtract(string path, DirectoryInfo? outputDir, bool raw, bool matchTextures, bool exportBlender, bool fuzzyMatch, FileInfo? retxFile = null, FileInfo? modelCfg = null)
+static void HandlePBOExtract(string path, DirectoryInfo? outputDir, bool raw, bool matchTextures, bool exportBlender, bool fuzzyMatch, FileInfo? retxFile = null, FileInfo? modelCfg = null, bool sidecars = true, bool keepBinarized = false)
 {
     // Default: a folder next to the PBO with the same name (E:\mods\x.pbo -> E:\mods\x),
     // not a folder in the current working directory.
@@ -1227,7 +1270,7 @@ static void HandlePBOExtract(string path, DirectoryInfo? outputDir, bool raw, bo
     if (rvmatApplied.Count > 0)
         Terminal.Success($"RVMAT content matching: {rvmatApplied.Count} orphan material(s) auto-renamed");
 
-    int extracted = DeobfuscatedExtract(pbo, result, outDir, out var pathMap);
+    int extracted = DeobfuscatedExtract(pbo, result, outDir, out var pathMap, sidecars, keepBinarized);
     Terminal.SuccessCard("PBO Extract", $"Extracted {extracted} files to {outDir} (deobfuscated)");
 
     // ─── Blender export (PAA→PNG pre-conversion, then batch import via Blender) ───
@@ -1286,7 +1329,7 @@ static void HandlePBOExtract(string path, DirectoryInfo? outputDir, bool raw, bo
 /// references (config.bin model= paths, P3D textures, RVMAT materials).
 /// Decoy/stub entries are skipped entirely.
 /// </summary>
-static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, string outDir, out Dictionary<string, string> pathMap)
+static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, string outDir, out Dictionary<string, string> pathMap, bool sidecars = true, bool keepBinarized = false)
 {
     if (result.IsObfuscated)
         Terminal.Warning($"Detected: {result.MatchedProfile}");
@@ -1355,6 +1398,12 @@ static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, stri
     }
 
     int extracted = 0;
+    var dirModelCfgs = new Dictionary<string, ModelCfgBuilder>(StringComparer.OrdinalIgnoreCase);
+    var pendingRvmats = new Dictionary<string, BIS.P3D.ODOL.EmbeddedMaterial>(StringComparer.OrdinalIgnoreCase);
+    var pendingRtms = new List<(string Path, byte[] RawBytes)>();
+    var pboSkeletons = new List<SkeletonDefinition>();
+    var seenSkeletonNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
     Directory.CreateDirectory(outDir);
     for (int i = 0; i < pbo.Files.Count; i++)
     {
@@ -1363,62 +1412,157 @@ static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, stri
         string entryName = finalNames[i].ToLowerInvariant();
 
         // Detect files that need format conversion for pack-ready output
-        bool isConfigBin = entryName.Equals("config.bin", StringComparison.OrdinalIgnoreCase);
         bool isTexHeaders = entryName.Equals("texheaders.bin", StringComparison.OrdinalIgnoreCase);
-        bool isP3D = entryName.EndsWith(".p3d", StringComparison.OrdinalIgnoreCase);
+        if (isTexHeaders && !modifiedData.ContainsKey(i))
+        {
+            // texHeaders.bin is a generated cache — HEMTT regenerates it from .paa files.
+            continue;
+        }
+
+        bool isConfigBin = !keepBinarized && (entryName.Equals("config.bin", StringComparison.OrdinalIgnoreCase)
+            || entryName.EndsWith("/config.bin", StringComparison.OrdinalIgnoreCase));
+        bool isRapTextCandidate = !keepBinarized && (entryName.EndsWith(".rvmat", StringComparison.OrdinalIgnoreCase)
+            || entryName.EndsWith(".bisurf", StringComparison.OrdinalIgnoreCase)
+            || entryName.EndsWith(".bikb", StringComparison.OrdinalIgnoreCase));
+        bool isP3D = !keepBinarized && entryName.EndsWith(".p3d", StringComparison.OrdinalIgnoreCase);
+        bool isRTM = !keepBinarized && entryName.EndsWith(".rtm", StringComparison.OrdinalIgnoreCase);
+        bool isModelCfg = entryName.EndsWith("model.cfg", StringComparison.OrdinalIgnoreCase);
 
         // Rename files that get converted
         string outputName = entryName;
-        if (isConfigBin) outputName = "config.cpp";
+        if (isConfigBin) outputName = entryName[..^4] + ".cpp";
         // .p3d keeps its extension — game reads both ODOL and MLOD formats
 
         var path = Path.Combine(outDir, outputName);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
-        if (modifiedData.TryGetValue(i, out var data))
+        if (isConfigBin || isRapTextCandidate || isP3D || isRTM || isModelCfg)
         {
-            // Reference updater modified this file — apply format conversion if needed
-            if (isConfigBin)
+            byte[] rawBytes;
+            if (modifiedData.TryGetValue(i, out var mod))
             {
-                var configText = DerapifyConfig(data);
-                File.WriteAllText(path, configText);
-            }
-            else if (isP3D)
-            {
-                var mlodData = ConvertP3DToMLOD(data);
-                File.WriteAllBytes(path, mlodData ?? data);
+                rawBytes = mod;
             }
             else
-            {
-                File.WriteAllBytes(path, data);
-            }
-        }
-        else
-        {
-            // File was not modified — check if it still needs format conversion
-            if (isTexHeaders)
-            {
-                // texHeaders.bin is a generated cache — HEMTT regenerates it from .paa files.
-                // Skip it; the build tool will generate a fresh one.
-                continue;
-            }
-            else if (isP3D)
             {
                 using var src = entry.OpenRead();
                 using var ms = new MemoryStream();
                 src.CopyTo(ms);
-                var mlodData = ConvertP3DToMLOD(ms.ToArray());
-                File.WriteAllBytes(path, mlodData ?? ms.ToArray());
+                rawBytes = ms.ToArray();
+            }
+
+            if (isConfigBin || isRapTextCandidate)
+            {
+                if (IsRapBinary(rawBytes))
+                    File.WriteAllText(path, DerapifyConfig(rawBytes));
+                else
+                    File.WriteAllBytes(path, rawBytes);
+            }
+            else if (isModelCfg)
+            {
+                File.WriteAllBytes(path, rawBytes);
+                try
+                {
+                    foreach (var sk in SkeletonDefinition.ParseModelCfg(System.Text.Encoding.UTF8.GetString(rawBytes)))
+                    {
+                        if (seenSkeletonNames.Add(sk.Name))
+                            pboSkeletons.Add(sk);
+                    }
+                }
+                catch { }
+            }
+            else if (isRTM)
+            {
+                pendingRtms.Add((path, rawBytes));
             }
             else
             {
-                using var source = entry.OpenRead();
-                using var target = File.Create(path);
-                source.CopyTo(target);
+                var mlodBytes = TryConvertP3DToMLOD(rawBytes, out var odol);
+                File.WriteAllBytes(path, mlodBytes ?? rawBytes);
+
+                if (odol != null)
+                {
+                    var skel = odol.ModelInfo?.Skeleton;
+                    if (skel != null && !string.IsNullOrEmpty(skel.SkeletonName)
+                        && skel.SkeletonBoneNames is { Length: > 0 }
+                        && seenSkeletonNames.Add(skel.SkeletonName))
+                    {
+                        pboSkeletons.Add(new SkeletonDefinition(
+                            skel.SkeletonName,
+                            skel.SkeletonBoneNames.Select(b => (b.BoneName, b.ParentBoneName)).ToList()));
+                    }
+
+                    if (sidecars)
+                    {
+                        var p3dDir = Path.GetDirectoryName(path) ?? outDir;
+                        if (!dirModelCfgs.TryGetValue(p3dDir, out var builder))
+                        {
+                            builder = new ModelCfgBuilder();
+                            dirModelCfgs[p3dDir] = builder;
+                        }
+                        builder.Add(path, odol);
+
+                        foreach (var (matPath, mat) in RvmatExtractor.CollectMaterials(odol))
+                            pendingRvmats.TryAdd(matPath, mat);
+                    }
+                }
             }
+        }
+        else if (modifiedData.TryGetValue(i, out var data))
+        {
+            File.WriteAllBytes(path, data);
+        }
+        else
+        {
+            using var source = entry.OpenRead();
+            using var target = File.Create(path);
+            source.CopyTo(target);
         }
 
         extracted++;
+    }
+
+    foreach (var (rtmPath, rawBytes) in pendingRtms)
+    {
+        if (RTMB.IsBMTR(rawBytes))
+        {
+            try
+            {
+                using var ms = new MemoryStream(rawBytes);
+                var rtmb = new RTMB(ms);
+                var skel = SkeletonDefinition.SelectBest(rtmb.BoneNames, pboSkeletons);
+                var rtm = RtmDebinarizer.Convert(rtmb, skel);
+                rtm.WriteToFile(rtmPath);
+                if (sidecars && !File.Exists(rtmPath + ".cfg"))
+                    File.WriteAllText(rtmPath + ".cfg", RtmDebinarizer.SerializeSidecar(rtmb, skel?.Name));
+                continue;
+            }
+            catch
+            {
+                // Fall back to raw BMTR bytes if conversion fails
+            }
+        }
+        File.WriteAllBytes(rtmPath, rawBytes);
+    }
+
+    if (sidecars && !keepBinarized)
+    {
+        foreach (var (dir, builder) in dirModelCfgs)
+        {
+            if (builder.IsEmpty) continue;
+            var cfgPath = Path.Combine(dir, "model.cfg");
+            if (!File.Exists(cfgPath))
+                File.WriteAllText(cfgPath, builder.ToConfigText());
+        }
+
+        foreach (var (matPath, mat) in pendingRvmats)
+        {
+            if (IsExternalEngineDataPath(matPath, pbo.Prefix)) continue;
+            var target = SafeCombine(outDir, matPath.ToLowerInvariant(), pbo.Prefix);
+            if (target == null || File.Exists(target)) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllText(target, RvmatExtractor.Serialize(mat));
+        }
     }
 
     if (result.FilteredOut.Count > 0)
@@ -1487,14 +1631,61 @@ static string NormalizeConfigPaths(string configText)
         });
 }
 
-static byte[]? ConvertP3DToMLOD(byte[] p3dData)
+static bool IsRapBinary(ReadOnlySpan<byte> data) =>
+    data.Length >= 4 && data[0] == 0 && data[1] == (byte)'r' && data[2] == (byte)'a' && data[3] == (byte)'P';
+
+static bool IsSyntheticMaterial(string bisPath)
 {
+    if (string.IsNullOrWhiteSpace(bisPath) || bisPath.StartsWith('#')) return true;
+    var normalized = bisPath.TrimStart('/', '\\').Replace('\\', '/');
+    return normalized.Equals("a3/data_f/default.rvmat", StringComparison.OrdinalIgnoreCase)
+        || normalized.Equals("ca/data/default.rvmat", StringComparison.OrdinalIgnoreCase);
+}
+
+static bool IsExternalEngineDataPath(string bisPath, string? pboPrefix)
+{
+    if (IsSyntheticMaterial(bisPath)) return true;
+    var normalized = bisPath.TrimStart('/', '\\').Replace('\\', '/');
+    if (!string.IsNullOrEmpty(pboPrefix))
+    {
+        var normPrefix = pboPrefix.Trim('/', '\\').Replace('\\', '/');
+        if (!string.IsNullOrEmpty(normPrefix) && normalized.StartsWith(normPrefix + "/", StringComparison.OrdinalIgnoreCase))
+            return false;
+    }
+    return normalized.StartsWith("a3/", StringComparison.OrdinalIgnoreCase)
+        || normalized.StartsWith("ca/", StringComparison.OrdinalIgnoreCase);
+}
+
+static string? SafeCombine(string rootDir, string bisRelPath, string? stripPrefix = null)
+{
+    var rel = bisRelPath.TrimStart('/', '\\').Replace('\\', '/');
+    if (!string.IsNullOrEmpty(stripPrefix))
+    {
+        var normPrefix = stripPrefix.Trim('/', '\\').Replace('\\', '/');
+        if (!string.IsNullOrEmpty(normPrefix) && rel.StartsWith(normPrefix + "/", StringComparison.OrdinalIgnoreCase))
+            rel = rel[(normPrefix.Length + 1)..];
+    }
+
+    if (string.IsNullOrWhiteSpace(rel)) return null;
+
+    var fullRoot = Path.GetFullPath(rootDir);
+    if (!fullRoot.EndsWith(Path.DirectorySeparatorChar))
+        fullRoot += Path.DirectorySeparatorChar;
+
+    var combined = Path.GetFullPath(Path.Combine(fullRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
+    return combined.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) ? combined : null;
+}
+
+static byte[]? TryConvertP3DToMLOD(byte[] p3dData, out BIS.P3D.ODOL.ODOL? odol)
+{
+    odol = null;
     try
     {
         using var ms = new MemoryStream(p3dData);
         var p3d = new P3D(ms);
         if (p3d.IsODOLFormat)
         {
+            odol = p3d.ODOL;
             var mlod = ODOL2MLOD.Convert(p3d.ODOL);
             using var outMs = new MemoryStream();
             mlod.WriteToStream(outMs);
@@ -1653,16 +1844,105 @@ static void HandleWRPInfo(string path)
 
 static void HandleRTMInfo(string path)
 {
+    var header = new byte[4];
+    using (var fs = File.OpenRead(path))
+        _ = fs.Read(header, 0, 4);
+
+    if (RTMB.IsBMTR(header))
+    {
+        var rtmb = new RTMB(path);
+        var duration = rtmb.PhaseTimes.Length > 0 ? rtmb.PhaseTimes[^1] : 0f;
+
+        Terminal.Card("rtm info", t =>
+        {
+            t.AddRow(new Markup($"  [bold grey]File:[/]         {Terminal.MarkupEncode(Path.GetFileName(path))}"));
+            t.AddRow(new Markup($"  [bold grey]Format:[/]       [deepskyblue2]BMTR v{rtmb.Version}[/]"));
+            t.AddRow(new Markup($"  [bold grey]Bones:[/]        {rtmb.BoneNames.Length}"));
+            t.AddRow(new Markup($"  [bold grey]Phases:[/]       {rtmb.Phases.Length}"));
+            t.AddRow(new Markup($"  [bold grey]Duration:[/]     {duration:F3}s"));
+            t.AddRow(new Markup($"  [bold grey]Reversed:[/]     {rtmb.Reversed}"));
+            t.AddRow(new Markup($"  [bold grey]PreloadCount:[/] {rtmb.PreloadCount}"));
+            t.AddRow(new Markup($"  [bold grey]Step:[/]         X:{rtmb.Step.X:F3} Y:{rtmb.Step.Y:F3} Z:{rtmb.Step.Z:F3}"));
+            if (rtmb.MetaDataValues?.Length > 0)
+                t.AddRow(new Markup($"  [bold grey]MetaData:[/]     {Terminal.MarkupEncode(string.Join(", ", rtmb.MetaDataValues))}"));
+            if (rtmb.AnimKeyStones?.Length > 0)
+                t.AddRow(new Markup($"  [bold grey]Keystones:[/]    {rtmb.AnimKeyStones.Length}"));
+        });
+        return;
+    }
+
     var rtm = new RTM(path);
-    var duration = rtm.FrameTimes.Length > 0 ? rtm.FrameTimes[^1] : 0f;
+    var rtmDuration = rtm.FrameTimes.Length > 0 ? rtm.FrameTimes[^1] : 0f;
 
     Terminal.Card("rtm info", t =>
     {
         t.AddRow(new Markup($"  [bold grey]File:[/]         {Terminal.MarkupEncode(Path.GetFileName(path))}"));
+        t.AddRow(new Markup($"  [bold grey]Format:[/]       [green]{(rtm.MetaData.Count > 0 || rtm.Keystones.Count > 0 ? "RTM_MDAT + RTM_0101" : "RTM_0101")}[/]"));
         t.AddRow(new Markup($"  [bold grey]Bones:[/]        {rtm.BoneNames.Length}"));
         t.AddRow(new Markup($"  [bold grey]Frames:[/]       {rtm.FrameTimes.Length}"));
-        t.AddRow(new Markup($"  [bold grey]Duration:[/]     {duration:F3}s"));
+        t.AddRow(new Markup($"  [bold grey]Duration:[/]     {rtmDuration:F3}s"));
         t.AddRow(new Markup($"  [bold grey]Displacement:[/] X:{rtm.Displacement.X:F3} Y:{rtm.Displacement.Y:F3} Z:{rtm.Displacement.Z:F3}"));
+        if (rtm.MetaData.Count > 0)
+            t.AddRow(new Markup($"  [bold grey]MetaData:[/]     {Terminal.MarkupEncode(string.Join(", ", rtm.MetaData.Select(kv => $"{kv.Key}={kv.Value}")))}"));
+        if (rtm.Keystones.Count > 0)
+            t.AddRow(new Markup($"  [bold grey]Keystones:[/]    {rtm.Keystones.Count}"));
+    });
+}
+
+static void HandleRTMConvert(string path, FileInfo? output, FileInfo? modelCfg, FileInfo? pivotsFile, bool sidecars)
+{
+    var rtmb = new RTMB(path);
+    var candidates = new List<SkeletonDefinition>();
+    if (modelCfg != null)
+        candidates.AddRange(SkeletonDefinition.ParseModelCfg(File.ReadAllText(modelCfg.FullName)));
+    else
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
+        var autoCfg = Path.Combine(dir, "model.cfg");
+        if (File.Exists(autoCfg))
+            candidates.AddRange(SkeletonDefinition.ParseModelCfg(File.ReadAllText(autoCfg)));
+    }
+
+    var skel = SkeletonDefinition.SelectBest(rtmb.BoneNames, candidates);
+    if (skel != null && pivotsFile != null)
+    {
+        using var fs = File.OpenRead(pivotsFile.FullName);
+        var p3d = new BIS.P3D.P3D(fs);
+        if (p3d.ODOL != null)
+        {
+            var memLod = p3d.ODOL.Lods?.FirstOrDefault(l => System.Math.Abs(l.Resolution - 1e15f) < 1e13f);
+            if (memLod?.NamedSelections != null && memLod.Vertices != null)
+            {
+                var bc = p3d.ODOL.ModelInfo.BoundingCenter;
+                var map = new Dictionary<string, BIS.Core.Math.Vector3P>(StringComparer.OrdinalIgnoreCase);
+                foreach (var sel in memLod.NamedSelections)
+                {
+                    if (sel?.SelectedVertices == null || sel.SelectedVertices.Count == 0) continue;
+                    var v = memLod.Vertices[sel.SelectedVertices[0]];
+                    map[sel.Name] = new BIS.Core.Math.Vector3P(v.X + bc.X, v.Y + bc.Y, v.Z + bc.Z);
+                }
+                skel = skel.WithPivots(map);
+            }
+        }
+    }
+
+    var outPath = output?.FullName ?? Path.ChangeExtension(path, ".debin.rtm");
+    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath)) ?? ".");
+
+    var rtm = RtmDebinarizer.Convert(rtmb, skel);
+    rtm.WriteToFile(outPath);
+
+    Terminal.Card("rtm convert", t =>
+    {
+        t.AddRow(new Markup($"  BMTR → RTM:   [green]{Terminal.MarkupEncode(outPath)}[/]"));
+        t.AddRow(new Markup($"  Skeleton:     {(skel != null ? Terminal.MarkupEncode(skel.Name) : "[grey](flat/none)[/]")}"));
+        t.AddRow(new Markup($"  Frames/Bones: {rtm.FrameTimes.Length} / {rtm.BoneNames.Length}"));
+        if (sidecars)
+        {
+            var cfgPath = outPath + ".cfg";
+            File.WriteAllText(cfgPath, RtmDebinarizer.SerializeSidecar(rtmb, skel?.Name));
+            t.AddRow(new Markup($"  .rtm.cfg:     [green]{Terminal.MarkupEncode(cfgPath)}[/]"));
+        }
     });
 }
 

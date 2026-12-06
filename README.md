@@ -17,12 +17,12 @@ suite, enabling model forensics, auditing, and automated processing.
 ## Key Features
 
 - **Comprehensive Format Support**:
-  - **P3D (ODOL/MLOD)**: Full parsing and conversion for models (v73-v75).
-  - **PBO**: Archive management, extraction, validation, and obfuscation reversal.
+  - **P3D (ODOL/MLOD)**: Full parsing, validation, and `ODOL`→`MLOD` debinarisation (v73–v75) with `model.cfg` and embedded `.rvmat` reconstruction.
+  - **PBO**: Archive management, extraction with automatic debinarisation (`config.bin`, `.rvmat`/`.bisurf`/`.bikb`, `ODOL` `.p3d`, `BMTR` `.rtm`) and sidecars, validation, and obfuscation reversal.
   - **PAA/PAC**: Texture conversion and manipulation (+ standalone encoder).
   - **EBO**: Enfusion Binary Object (Reforger) format.
   - **PAK**: Enfusion PAK archive format (Reforger / DayZ).
-  - **RTM**: Skeletal animation data extraction.
+  - **RTM**: Skeletal animation parsing (`RTM_0101`, `RTM_MDAT`, `BMTR`) and `BMTR`→`RTM` debinarisation with `.rtm.cfg` metadata extraction.
   - **SQFC**: Compiled SQF script analysis.
   - **WRP/OPRW**: World configuration and terrain object parsing.
   - **ALB**: Bytecode analysis for Arma scripting.
@@ -166,14 +166,14 @@ projects:
 | Project | Description |
 |---|---|
 | `BIS.Core` | Shared utilities, compression (LZSS/LZO), stream handling |
-| `BIS.P3D` | ODOL/MLOD model parsing, conversion (v73-v75) |
+| `BIS.P3D` | ODOL/MLOD model parsing, conversion (v73-v75), `model.cfg` & `.rvmat` reconstruction |
 | `BIS.PBO` | PBO archive structure, entry management, extraction |
 | `BIS.PBO.Deobfuscator` | Obfuscation reversal profiles for non-standard PBOs |
 | `BIS.PAA` | PAA/PAC texture pixel format decoding |
 | `BIS.PAA.Encoder` | Standalone PAA texture encoder |
 | `BIS.EBO` | Enfusion Binary Object (Reforger) format |
 | `BIS.PAK` | Enfusion PAK archive format (Reforger / DayZ) |
-| `BIS.RTM` | Skeletal animation data parsing |
+| `BIS.RTM` | Skeletal animation parsing (`RTM_0101`/`RTM_MDAT`/`BMTR`) and debinarisation |
 | `BIS.SQFC` | Compiled SQF bytecode analysis |
 | `BIS.WRP` | World / terrain object configuration parsing |
 | `BIS.ALB` | Arla bytecode analysis |
@@ -248,18 +248,25 @@ bis lint pbo *.pbo
 bis fmt sqf source/           # format in-place
 bis fmt sqf source/ --check   # CI check (exit 1 if unformatted)
 
-# Pack/unpack PBO archives
+# Pack/unpack PBO archives (debinarisation and sidecars are on by default)
 bis pbo list archive.pbo
 bis pbo extract archive.pbo -o output/
+bis pbo extract archive.pbo -o output/ --no-sidecars
+bis pbo extract archive.pbo -o output/ --keep-binarized
 bis pbo pack source/ -o output.pbo -p my_prefix -c
 
 # Config serialisation
 bis config serialize config.cpp -o output.txt
 
-# Inspect models
+# Inspect and convert models
 bis p3d info model.p3d
 bis p3d validate model.p3d
-bis p3d convert model.p3d -o converted.mlod
+bis p3d convert model.p3d -o converted.p3d
+bis p3d convert model.p3d -o converted.p3d --no-sidecars
+
+# Inspect and convert animations
+bis rtm info anim.rtm
+bis rtm convert anim.rtm -o converted.rtm --model-cfg model.cfg
 
 # Analyse textures
 bis paa analyze texture.paa
@@ -268,6 +275,24 @@ bis paa suggest texture.paa
 
 All `lint` commands support `--json` for structured output and `--exit-code`
 for CI pipelines.
+
+#### Debinarisation & Sidecar Extraction
+
+By default, `bis pbo extract`, `bis p3d convert`, and `bis rtm convert`
+debinarise supported formats and rebuild companion files for re-binarisation:
+
+- **Configs & Materials**: Converts `config.bin` to `config.cpp`, and derapifies
+  binarised `.rvmat`, `.bisurf`, and `.bikb` files.
+- **P3D (`ODOL` → `MLOD`)**: Restores bone weights, sectional selections,
+  proxies, `#Mass#`, `#Animation#`, `#Property#`, and Memory LOD axes. Writes one
+  merged `model.cfg` per directory and rebuilds embedded `.rvmat` files.
+- **RTM (`BMTR` → `RTM_0101` + `RTM_MDAT`)**: Reconstructs world-space bone
+  keyframes using extracted `model.cfg` skeletons or `OFP2_ManSkeleton`, and
+  writes companion `.rtm.cfg` metadata files.
+
+Pass `--no-sidecars` to skip `model.cfg`, embedded `.rvmat`, and `.rtm.cfg`
+generation, or `--keep-binarized` on `pbo extract` to extract without format
+conversion.
 
 ## Linting Overview
 

@@ -77,7 +77,7 @@ namespace BIS.P3D.MLOD
         public float FrameTime { get; set; }
         public Vector3P[] FramePoints { get; set; }
 
-        public AnimationTagg(float frameTime, Vector3P[] framePoints) : base((uint)(framePoints.Length * 4 + 4), "#Animation#")
+        public AnimationTagg(float frameTime, Vector3P[] framePoints) : base((uint)(framePoints.Length * 12 + 4), "#Animation#")
         {
             FrameTime = frameTime;
             FramePoints = framePoints;
@@ -107,7 +107,7 @@ namespace BIS.P3D.MLOD
 
         public override uint ComputeDataSize()
         {
-            throw new NotImplementedException();
+            return (uint)(FramePoints.Length * 12 + 4);
         }
     }
 

@@ -20,6 +20,22 @@ namespace BIS.RTM
         public float[] PhaseTimes { get; private set; }
         public TransformP[][] Phases { get; private set; }
 
+        public RTMB(string fileName)
+        {
+            using var fs = System.IO.File.OpenRead(fileName);
+            using var reader = new BinaryReaderEx(fs);
+            Read(reader);
+        }
+
+        public RTMB(System.IO.Stream stream)
+        {
+            var reader = new BinaryReaderEx(stream);
+            Read(reader);
+        }
+
+        public static bool IsBMTR(ReadOnlySpan<byte> data) =>
+            data.Length >= 4 && data[0] == (byte)'B' && data[1] == (byte)'M' && data[2] == (byte)'T' && data[3] == (byte)'R';
+
         private void Read(BinaryReaderEx input)
         {
             if ("BMTR" != input.ReadAscii(4))
