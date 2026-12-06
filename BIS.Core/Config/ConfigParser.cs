@@ -198,25 +198,30 @@ namespace BIS.Core.Config
                 Advance(); // consume "["
                 Consume(ConfigTokenType.CloseBracket, "Expected ']'");
 
-                // += or =
-                bool plusAssign = false;
+                // +=, -=, or =
+                int arrayFlag = 0;
                 if (Peek().Type == ConfigTokenType.PlusAssign)
                 {
-                    plusAssign = true;
+                    arrayFlag = 1;
+                    Advance();
+                }
+                else if (Peek().Type == ConfigTokenType.MinusAssign)
+                {
+                    arrayFlag = 2;
                     Advance();
                 }
                 else
                 {
-                    Consume(ConfigTokenType.Assign, "Expected '=' or '+=' after '[]'");
+                    Consume(ConfigTokenType.Assign, "Expected '=', '+=', or '-=' after '[]'");
                 }
 
                 // Array value can be: "{" values "}" or value
                 var values = ParseArrayValues();
                 Consume(ConfigTokenType.Semicolon, "Expected ';' after array assignment");
 
-                if (plusAssign)
+                if (arrayFlag != 0)
                 {
-                    return new ParamArraySpec(nameToken.Value, 1, values) { Line = nameToken.Line, File = nameToken.File };
+                    return new ParamArraySpec(nameToken.Value, arrayFlag, values) { Line = nameToken.Line, File = nameToken.File };
                 }
                 return new ParamArray(nameToken.Value, values) { Line = nameToken.Line, File = nameToken.File };
             }
@@ -308,6 +313,9 @@ namespace BIS.Core.Config
                 case ConfigTokenType.StringLiteral:
                     Advance();
                     return new RawValue(token.Value);
+
+                case ConfigTokenType.OpenBrace:
+                    return new RawValue(new RawArray(ParseArrayValues()));
 
                 case ConfigTokenType.IntegerLiteral:
                     Advance();

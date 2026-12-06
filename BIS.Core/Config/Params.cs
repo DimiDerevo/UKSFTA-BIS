@@ -368,6 +368,12 @@ $@"{classHead}
             Value = v;
         }
 
+        public RawValue(RawArray v)
+        {
+            Type = ValueType.Array;
+            Value = v;
+        }
+
         public void SetValue(string v)
         {
             Value = v;

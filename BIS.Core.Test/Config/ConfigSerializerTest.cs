@@ -547,6 +547,68 @@ class TestNeg {
             Assert.Contains("key = \"direct stream\"", text);
         }
 
+        [Fact]
+        public void SerializeToArmaText_PreservesLiteralBackslashesAndDoublesQuotes()
+        {
+            var config = SimpleConfig(
+                new ParamValue("file", "\\A3\\anims_f_mod\\data\\Anim\\test"),
+                new ParamValue("text", "He said \"hello\""));
+            var armaText = ConfigSerializer.SerializeToArmaText(config);
+
+            Assert.Contains("file = \"\\A3\\anims_f_mod\\data\\Anim\\test\";", armaText);
+            Assert.DoesNotContain("\\\\A3", armaText);
+            Assert.Contains("text = \"He said \"\"hello\"\"\";", armaText);
+
+            var reparsed = ParseConfigSource(armaText);
+            Assert.Equal("\\A3\\anims_f_mod\\data\\Anim\\test", reparsed.Root.GetValue<string>("file"));
+            Assert.Equal("He said \"hello\"", reparsed.Root.GetValue<string>("text"));
+        }
+
+        [Fact]
+        public void SerializeToArmaText_MultilineString_UsesSlashNContinuationAndRoundtrips()
+        {
+            var config = SimpleConfig(new ParamValue("init", "line1\nline2\nline3"));
+            var armaText = ConfigSerializer.SerializeToArmaText(config);
+
+            Assert.Contains("init = \"line1\" \\n \"line2\" \\n \"line3\";", armaText);
+
+            var reparsed = ParseConfigSource(armaText);
+            Assert.Equal("line1\nline2\nline3", reparsed.Root.GetValue<string>("init"));
+        }
+
+        [Fact]
+        public void SerializeToArmaText_ArraySpecAndNestedArrays_Roundtrip()
+        {
+            var nested = new RawArray(new[] { new RawValue(1), new RawValue(2) });
+            var config = SimpleConfig(
+                new ParamArraySpec("addItems", 1, new RawValue("a")),
+                new ParamArraySpec("remItems", 2, new RawValue("b")),
+                new ParamArray("matrix", new RawValue(nested)));
+            var armaText = ConfigSerializer.SerializeToArmaText(config);
+
+            Assert.Contains("addItems[] += { \"a\" };", armaText);
+            Assert.Contains("remItems[] -= { \"b\" };", armaText);
+            Assert.Contains("matrix[] = { { 1, 2 } };", armaText);
+
+            var reparsed = ParseConfigSource(armaText);
+            var specAdd = Assert.IsType<ParamArraySpec>(reparsed.Root.Entries[0]);
+            var specRem = Assert.IsType<ParamArraySpec>(reparsed.Root.Entries[1]);
+            Assert.Equal(1, specAdd.Flag);
+            Assert.Equal(2, specRem.Flag);
+        }
+
+        [Fact]
+        public void Tokenizer_ScientificNotationFloat_ParsesCorrectly()
+        {
+            var source = "class Stage1 { aside[] = { 1, -4.371139E-08, 1.5e+2 }; };";
+            var parsed = ParseConfigSource(source);
+            var stage = parsed.Root.GetClass("Stage1");
+            var aside = stage.GetArray<float>("aside");
+            Assert.Equal(3, aside.Length);
+            Assert.Equal(-4.371139E-08f, aside[1], 1e-12f);
+            Assert.Equal(150f, aside[2], 1e-3f);
+        }
+
         // ─── Helpers ───
 
         private static ParamFile SimpleConfig(params ParamEntry[] entries)

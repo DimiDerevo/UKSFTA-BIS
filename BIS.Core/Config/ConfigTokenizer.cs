@@ -22,6 +22,7 @@ namespace BIS.Core.Config
         Comma,          // ,
         Colon,          // :
         PlusAssign,     // +=
+        MinusAssign,    // -=
         Newline,        // \n (preserved for preprocessor line tracking)
     }
 
@@ -97,34 +98,58 @@ namespace BIS.Core.Config
                     char quote = c;
                     i++;
                     var sb = new StringBuilder();
-                    while (i < source.Length && source[i] != quote)
+                    while (true)
                     {
-                        if (source[i] == '\\' && i + 1 < source.Length)
+                        while (i < source.Length)
                         {
-                            i++;
-                            switch (source[i])
+                            if (source[i] == quote)
                             {
-                                case 'n': sb.Append('\n'); break;
-                                case 't': sb.Append('\t'); break;
-                                case 'r': sb.Append('\r'); break;
-                                case '\\': sb.Append('\\'); break;
-                                case '"': sb.Append('"'); break;
-                                case '\'': sb.Append('\''); break;
-                                default: sb.Append('\\'); sb.Append(source[i]); break;
+                                // Doubled quote escape: "" or ''
+                                if (i + 1 < source.Length && source[i + 1] == quote)
+                                {
+                                    sb.Append(quote);
+                                    i += 2;
+                                    continue;
+                                }
+                                break;
+                            }
+                            if (source[i] == '\n') line++;
+                            sb.Append(source[i]);
+                            i++;
+                        }
+                        if (i < source.Length && source[i] == quote) i++; // skip closing quote
+
+                        // Arma multi-line string continuation: "seg1" \n "seg2"
+                        int look = i;
+                        int extraLines = 0;
+                        while (look < source.Length && char.IsWhiteSpace(source[look]))
+                        {
+                            if (source[look] == '\n') extraLines++;
+                            look++;
+                        }
+                        if (look + 1 < source.Length && source[look] == '\\' && source[look + 1] == 'n')
+                        {
+                            look += 2;
+                            while (look < source.Length && char.IsWhiteSpace(source[look]))
+                            {
+                                if (source[look] == '\n') extraLines++;
+                                look++;
+                            }
+                            if (look < source.Length && source[look] == quote)
+                            {
+                                sb.Append('\n');
+                                line += extraLines;
+                                i = look + 1; // consume opening quote of next segment
+                                continue;
                             }
                         }
-                        else
-                        {
-                            sb.Append(source[i]);
-                        }
-                        i++;
+                        break;
                     }
-                    if (i < source.Length) i++; // skip closing quote
                     tokens.Add(new ConfigToken(ConfigTokenType.StringLiteral, sb.ToString(), line, fileName));
                     continue;
                 }
 
-                // Numbers
+                // Numbers (including scientific notation e.g. -4.371139E-08)
                 if (char.IsDigit(c) || (c == '-' && i + 1 < source.Length && char.IsDigit(source[i + 1])))
                 {
                     int start = i;
@@ -134,6 +159,17 @@ namespace BIS.Core.Config
                     {
                         if (source[i] == '.') isFloat = true;
                         i++;
+                    }
+                    if (i < source.Length && (source[i] == 'e' || source[i] == 'E'))
+                    {
+                        int expPos = i + 1;
+                        if (expPos < source.Length && (source[expPos] == '+' || source[expPos] == '-')) expPos++;
+                        if (expPos < source.Length && char.IsDigit(source[expPos]))
+                        {
+                            isFloat = true;
+                            i = expPos;
+                            while (i < source.Length && char.IsDigit(source[i])) i++;
+                        }
                     }
                     var numStr = source[start..i];
                     tokens.Add(isFloat
@@ -146,6 +182,12 @@ namespace BIS.Core.Config
                 if (c == '+' && i + 1 < source.Length && source[i + 1] == '=')
                 {
                     tokens.Add(new ConfigToken(ConfigTokenType.PlusAssign, "+=", line, fileName));
+                    i += 2;
+                    continue;
+                }
+                if (c == '-' && i + 1 < source.Length && source[i + 1] == '=')
+                {
+                    tokens.Add(new ConfigToken(ConfigTokenType.MinusAssign, "-=", line, fileName));
                     i += 2;
                     continue;
                 }

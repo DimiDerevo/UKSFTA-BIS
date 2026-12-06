@@ -469,4 +469,73 @@ public class CliTest : IDisposable
         Assert.Contains("RTM_MDAT + RTM_0101", output);
         Assert.Contains("walkcycles=1", output);
     }
+
+    [Fact]
+    public void ConfigConvert_RapConfigBinAndRvmat_ProducesValidArmaText()
+    {
+        var srcDir = Path.Combine(_tempDir, "cfg_conv");
+        Directory.CreateDirectory(srcDir);
+
+        var cfgBin = Path.Combine(srcDir, "config.bin");
+        var tokens = BIS.Core.Config.ConfigTokenizer.Tokenize(
+            "class CfgPatches { class TestAddon { units[] = {}; }; }; class CfgVehicles { class Box { model = \"a3\\box.p3d\"; }; };",
+            "config.cpp")
+            .Where(t => t.Type != BIS.Core.Config.ConfigTokenType.Newline);
+        var pf = new BIS.Core.Config.ConfigParser().Parse(tokens);
+        using (var fs = File.Create(cfgBin))
+            pf.Write(new BIS.Core.Streams.BinaryWriterEx(fs));
+
+        var infoOut = RunCli($"config info \"{cfgBin}\"");
+        Assert.Contains("raP (binarized)", infoOut);
+
+        RunCli($"config convert \"{cfgBin}\"");
+        var cfgCpp = Path.Combine(srcDir, "config.cpp");
+        Assert.True(File.Exists(cfgCpp));
+        var txt = File.ReadAllText(cfgCpp);
+        Assert.Contains("\"a3\\box.p3d\"", txt);
+        Assert.DoesNotContain("\\\\", txt);
+
+        var lintOut = RunCli($"lint config \"{cfgCpp}\"");
+        Assert.Contains("no issues found", lintOut);
+    }
+
+    [Fact]
+    public void PboExtract_BinarizedSqmFsmBisurfBikb_DerapifiesAll()
+    {
+        var srcDir = Path.Combine(_tempDir, "src_rap_exts");
+        Directory.CreateDirectory(srcDir);
+
+        void WriteRap(string relName, string srcText)
+        {
+            var tokens = BIS.Core.Config.ConfigTokenizer.Tokenize(srcText, relName)
+                .Where(t => t.Type != BIS.Core.Config.ConfigTokenType.Newline);
+            var pf = new BIS.Core.Config.ConfigParser().Parse(tokens);
+            using var fs = File.Create(Path.Combine(srcDir, relName));
+            pf.Write(new BIS.Core.Streams.BinaryWriterEx(fs));
+        }
+
+        WriteRap("config.bin", "class CfgPatches { class RapTest { units[] = {}; }; };");
+        WriteRap("mission.sqm", "version = 54; class Mission { class Intel { timeOfChanges = 1800; }; };");
+        WriteRap("ai.fsm", "class FSM { fsmName = \"TestFSM\"; class States { class Init { name = \"Init\"; }; }; };");
+        WriteRap("surf.bisurf", "Density = 1000; thickness = 10; soundEnviron = \"grass\";");
+        WriteRap("chat.bikb", "class Sentences { class Hello { text = \"Hi \"\"there\"\"\"; speech[] = { \"\\a3\\hi.wss\" }; }; };");
+
+        var pboPath = Path.Combine(_tempDir, "rap_exts.pbo");
+        RunCli($"pbo pack \"{srcDir}\" -o \"{pboPath}\" -p rap_test");
+
+        var extDir = Path.Combine(_tempDir, "ext_rap_exts");
+        RunCli($"pbo extract \"{pboPath}\" -o \"{extDir}\"");
+
+        Assert.True(File.Exists(Path.Combine(extDir, "config.cpp")));
+        foreach (var file in new[] { "config.cpp", "mission.sqm", "ai.fsm", "surf.bisurf", "chat.bikb" })
+        {
+            var full = Path.Combine(extDir, file);
+            Assert.True(File.Exists(full), $"Missing {file}");
+            var bytes = File.ReadAllBytes(full);
+            Assert.NotEqual(0, bytes[0]); // not \0raP
+        }
+        var bikbText = File.ReadAllText(Path.Combine(extDir, "chat.bikb"));
+        Assert.Contains("\"\"there\"\"", bikbText);
+        Assert.Contains("\"\\a3\\hi.wss\"", bikbText);
+    }
 }

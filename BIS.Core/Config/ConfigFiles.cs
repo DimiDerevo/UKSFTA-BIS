@@ -35,9 +35,19 @@ namespace BIS.Core.Config
 
             Root = new ParamClass(input, "rootClass");
 
-            input.Position = offsetToEnums;
-            var nEnumValues = input.ReadInt32();
-            EnumValues = Enumerable.Range(0, nEnumValues).Select(_ => new KeyValuePair<string, int>(input.ReadAsciiz(), input.ReadInt32())).ToList();
+            EnumValues = new List<KeyValuePair<string, int>>();
+            if (offsetToEnums >= 0 && offsetToEnums + 4 <= input.BaseStream.Length)
+            {
+                input.Position = offsetToEnums;
+                var nEnumValues = input.ReadInt32();
+                for (int i = 0; i < nEnumValues && input.BaseStream.Position < input.BaseStream.Length; i++)
+                {
+                    var name = input.ReadAsciiz();
+                    if (input.BaseStream.Position + 4 > input.BaseStream.Length)
+                        break;
+                    EnumValues.Add(new KeyValuePair<string, int>(name, input.ReadInt32()));
+                }
+            }
         }
 
         public void Write(BinaryWriterEx writer)

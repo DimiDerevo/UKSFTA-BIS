@@ -18,7 +18,7 @@ suite, enabling model forensics, auditing, and automated processing.
 
 - **Comprehensive Format Support**:
   - **P3D (ODOL/MLOD)**: Full parsing, validation, and `ODOL`→`MLOD` debinarisation (v73–v75) with `model.cfg` and embedded `.rvmat` reconstruction.
-  - **PBO**: Archive management, extraction with automatic debinarisation (`config.bin`, `.rvmat`/`.bisurf`/`.bikb`, `ODOL` `.p3d`, `BMTR` `.rtm`) and sidecars, validation, and obfuscation reversal.
+  - **PBO**: Archive management, extraction with automatic debinarisation (`config.bin`, `.rvmat`/`.bisurf`/`.bikb`/`.sqm`/`.fsm`/`.ext`/`.cfg`/`.hpp`/`.biproj`, `ODOL` `.p3d`, `BMTR` `.rtm`) and sidecars, validation, and obfuscation reversal.
   - **PAA/PAC**: Texture conversion and manipulation (+ standalone encoder).
   - **EBO**: Enfusion Binary Object (Reforger) format.
   - **PAK**: Enfusion PAK archive format (Reforger / DayZ).
@@ -255,7 +255,9 @@ bis pbo extract archive.pbo -o output/ --no-sidecars
 bis pbo extract archive.pbo -o output/ --keep-binarized
 bis pbo pack source/ -o output.pbo -p my_prefix -c
 
-# Config serialisation
+# Inspect, debinarise, and serialise configs
+bis config info config.bin
+bis config convert config.bin -o config.cpp
 bis config serialize config.cpp -o output.txt
 
 # Inspect and convert models
@@ -282,7 +284,8 @@ By default, `bis pbo extract`, `bis p3d convert`, and `bis rtm convert`
 debinarise supported formats and rebuild companion files for re-binarisation:
 
 - **Configs & Materials**: Converts `config.bin` to `config.cpp`, and derapifies
-  binarised `.rvmat`, `.bisurf`, and `.bikb` files.
+  binarised `.rvmat`, `.bisurf`, `.bikb`, `.sqm`, `.fsm`, `.ext`, `.cfg`,
+  `.hpp`, and `.biproj` files into Arma text.
 - **P3D (`ODOL` → `MLOD`)**: Restores bone weights, sectional selections,
   proxies, `#Mass#`, `#Animation#`, `#Property#`, and Memory LOD axes. Writes one
   merged `model.cfg` per directory and rebuilds embedded `.rvmat` files.

@@ -104,6 +104,15 @@ var root = new RootCommand("BIS file format CLI tool")
     },
     new Command("config", "Config file operations")
     {
+        new Command("info", "Inspect a binarized (raP) or text config file")
+        {
+            new Argument<FileInfo>("path", "Path to config/rvmat/bisurf/bikb/sqm/fsm file").ExistingOnly(),
+        },
+        new Command("convert", "Convert a binarized (raP) config/material/mission file to Arma text")
+        {
+            new Argument<FileInfo>("path", "Path to binarized (raP) or text file").ExistingOnly(),
+            new Option<FileInfo?>(["--output", "-o"], "Output file path (default: .cpp for .bin, else <name>.debin<ext>)"),
+        },
         new Command("serialize", "Serialize a config .cpp file to standard format")
         {
             new Argument<FileInfo>("path", "Path to .cpp config file").ExistingOnly(),
@@ -223,6 +232,8 @@ foreach (var cmd in root.Children.OfType<Command>())
                     case "pbo list": HandlePBOList(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<bool>(sub, parse, "--raw")); break;
                     case "pbo extract": HandlePBOExtract(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<DirectoryInfo?>(sub, parse, "--output-dir"), GetOptVal<bool>(sub, parse, "--raw"), GetOptVal<bool>(sub, parse, "--match-textures"), GetOptVal<bool>(sub, parse, "--export-blender"), GetOptVal<bool>(sub, parse, "--fuzzy-match"), GetOptVal<FileInfo?>(sub, parse, "--retx"), GetOptVal<FileInfo?>(sub, parse, "--model-cfg"), !GetOptVal<bool>(sub, parse, "--no-sidecars"), GetOptVal<bool>(sub, parse, "--keep-binarized")); break;
                     case "pbo pack": HandlePBOPack(GetDirArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo>(sub, parse, "--output"), GetOptVal<string?>(sub, parse, "--prefix"), GetOptVal<bool>(sub, parse, "--compress")); break;
+                    case "config info": HandleConfigInfo(GetFileArg(sub.Arguments.First(), parse).FullName); break;
+                    case "config convert": HandleConfigConvert(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo?>(sub, parse, "--output")); break;
                     case "config serialize": HandleConfigSerialize(GetFileArg(sub.Arguments.First(), parse).FullName, GetOptVal<FileInfo>(sub, parse, "--output")); break;
                     case "lint config":
                         ctx.ExitCode = LintConfigBatch(GetPathArg(sub.Arguments.First(), parse),
@@ -1421,9 +1432,17 @@ static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, stri
 
         bool isConfigBin = !keepBinarized && (entryName.Equals("config.bin", StringComparison.OrdinalIgnoreCase)
             || entryName.EndsWith("/config.bin", StringComparison.OrdinalIgnoreCase));
-        bool isRapTextCandidate = !keepBinarized && (entryName.EndsWith(".rvmat", StringComparison.OrdinalIgnoreCase)
+        bool isRapTextCandidate = !keepBinarized && (
+               entryName.EndsWith(".rvmat", StringComparison.OrdinalIgnoreCase)
             || entryName.EndsWith(".bisurf", StringComparison.OrdinalIgnoreCase)
-            || entryName.EndsWith(".bikb", StringComparison.OrdinalIgnoreCase));
+            || entryName.EndsWith(".bikb", StringComparison.OrdinalIgnoreCase)
+            || entryName.EndsWith(".sqm", StringComparison.OrdinalIgnoreCase)
+            || entryName.EndsWith(".fsm", StringComparison.OrdinalIgnoreCase)
+            || entryName.EndsWith(".ext", StringComparison.OrdinalIgnoreCase)
+            || entryName.EndsWith(".cfg", StringComparison.OrdinalIgnoreCase)
+            || entryName.EndsWith(".hpp", StringComparison.OrdinalIgnoreCase)
+            || entryName.EndsWith(".cpp", StringComparison.OrdinalIgnoreCase)
+            || entryName.EndsWith(".biproj", StringComparison.OrdinalIgnoreCase));
         bool isP3D = !keepBinarized && entryName.EndsWith(".p3d", StringComparison.OrdinalIgnoreCase);
         bool isRTM = !keepBinarized && entryName.EndsWith(".rtm", StringComparison.OrdinalIgnoreCase);
         bool isModelCfg = entryName.EndsWith("model.cfg", StringComparison.OrdinalIgnoreCase);
@@ -1598,36 +1617,33 @@ static string DerapifyConfig(byte[] configBinData)
 {
     using var ms = new MemoryStream(configBinData);
     var config = new ParamFile(ms);
-    var text = ConfigSerializer.SerializeToConfigText(config);
+    var text = ConfigSerializer.SerializeToArmaText(config);
     return NormalizeConfigPaths(text);
 }
 
 /// <summary>
-/// Normalizes file path strings in generated config.cpp to lowercase
-/// so they match the extracted filesystem (all deobfuscated paths are lowercase).
-/// Affects paths ending with .paa, .p3d, .rvmat extensions.
+/// Normalizes file path strings in generated config/material text to lowercase
+/// so they match extracted lowercase paths while preserving existing separators (\ or /).
 /// </summary>
 static string NormalizeConfigPaths(string configText)
 {
     var pathExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        ".paa", ".p3d", ".rvmat", ".bin"
+        ".paa", ".p3d", ".rvmat", ".rtm", ".bisurf", ".bikb",
+        ".wss", ".ogg", ".sqf", ".sqs", ".fsm", ".sqm", ".hpp", ".bin"
     };
 
     return System.Text.RegularExpressions.Regex.Replace(
         configText,
-        "\"[^\"]+\"",
+        "\"([^\"\\r\\n]+)\"",
         m =>
         {
-            var val = m.Value;
-            var inner = val.Trim('"');
+            var inner = m.Groups[1].Value;
+            if (inner.IndexOfAny(['"', ' ', ';']) >= 0) return m.Value;
             var ext = Path.GetExtension(inner);
             if (!string.IsNullOrEmpty(ext) && pathExtensions.Contains(ext))
-            {
-                var normalized = inner.Replace('\\', '/').ToLowerInvariant();
-                return "\"" + normalized + "\"";
-            }
-            return val;
+                return "\"" + inner.ToLowerInvariant() + "\"";
+            return m.Value;
         });
 }
 
@@ -1808,6 +1824,106 @@ static int HandleFmtSqf(string path, bool check)
             Terminal.SuccessCard("SQF Format", $"{files.Length} file(s) processed, all clean in {duration}");
     }
     return anyChanged ? 1 : 0;
+}
+
+static void HandleConfigInfo(string path)
+{
+    var bytes = File.ReadAllBytes(path);
+    bool isRap = IsRapBinary(bytes);
+    ParamFile config;
+    if (isRap)
+    {
+        using var ms = new MemoryStream(bytes);
+        config = new ParamFile(ms);
+    }
+    else
+    {
+        config = new ConfigParser().ParseFile(path);
+    }
+
+    int classes = 0, values = 0, arrays = 0, externs = 0, deletes = 0;
+    void CountEntries(ParamClass cls)
+    {
+        foreach (var e in cls.Entries)
+        {
+            switch (e)
+            {
+                case ParamClass sub:
+                    classes++;
+                    CountEntries(sub);
+                    break;
+                case ParamValue:
+                    values++;
+                    break;
+                case ParamArray:
+                case ParamArraySpec:
+                    arrays++;
+                    break;
+                case ParamExternClass:
+                    externs++;
+                    break;
+                case ParamDeleteClass:
+                    deletes++;
+                    break;
+            }
+        }
+    }
+    if (config.Root != null) CountEntries(config.Root);
+
+    Terminal.Card("config info", t =>
+    {
+        t.AddRow(new Markup($"  [bold grey]File:[/]     {Terminal.MarkupEncode(Path.GetFileName(path))}"));
+        t.AddRow(new Markup($"  [bold grey]Format:[/]   {(isRap ? "raP (binarized)" : "Text")}"));
+        t.AddRow(new Markup($"  [bold grey]Classes:[/]  {classes}"));
+        t.AddRow(new Markup($"  [bold grey]Values:[/]   {values}"));
+        t.AddRow(new Markup($"  [bold grey]Arrays:[/]   {arrays}"));
+        if (externs > 0) t.AddRow(new Markup($"  [bold grey]Externs:[/]  {externs}"));
+        if (deletes > 0) t.AddRow(new Markup($"  [bold grey]Deletes:[/]  {deletes}"));
+    });
+}
+
+static void HandleConfigConvert(string path, FileInfo? output)
+{
+    var bytes = File.ReadAllBytes(path);
+    bool isRap = IsRapBinary(bytes);
+    string text;
+    if (isRap)
+    {
+        text = DerapifyConfig(bytes);
+    }
+    else
+    {
+        var config = new ConfigParser().ParseFile(path);
+        text = ConfigSerializer.SerializeToArmaText(config);
+    }
+
+    string outPath;
+    if (output != null)
+    {
+        outPath = output.FullName;
+    }
+    else if (path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+    {
+        outPath = Path.ChangeExtension(path, ".cpp");
+    }
+    else
+    {
+        var dir = Path.GetDirectoryName(path) ?? ".";
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var ext = Path.GetExtension(path);
+        outPath = Path.Combine(dir, $"{stem}.debin{ext}");
+    }
+
+    var outDir = Path.GetDirectoryName(outPath);
+    if (!string.IsNullOrEmpty(outDir))
+        Directory.CreateDirectory(outDir);
+    File.WriteAllText(outPath, text, new System.Text.UTF8Encoding(false));
+
+    Terminal.Card("config convert", t =>
+    {
+        t.AddRow(new Markup($"  [bold grey]Source:[/]  {Terminal.MarkupEncode(path)} ({(isRap ? "raP" : "Text")})"));
+        t.AddRow(new Markup($"  [bold grey]Output:[/]  [green]{Terminal.MarkupEncode(outPath)}[/]"));
+    });
 }
 
 static void HandleConfigSerialize(string path, FileInfo output)
