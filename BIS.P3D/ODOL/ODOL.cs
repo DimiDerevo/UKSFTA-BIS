@@ -128,6 +128,12 @@ namespace BIS.P3D.ODOL
                 output.UseCompressionFlag = true;
             }
 
+            if (Version >= 75)
+            {
+                output.Write(0u);
+                output.Write(0u);
+            }
+
             if (Version >= 59)
             {
                 output.Write(AppID);

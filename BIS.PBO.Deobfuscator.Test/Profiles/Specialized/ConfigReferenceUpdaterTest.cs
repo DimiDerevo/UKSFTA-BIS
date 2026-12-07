@@ -213,6 +213,40 @@ namespace BIS.PBO.Deobfuscator.Test.Profiles.Specialized
             Assert.Contains("myaddon/tex/some.paa", paths);
         }
 
+        [Fact]
+        public void UpdateReferences_WithPrefix_PreservesPrefixAndSlashes_IgnoresExternalAddons()
+        {
+            var config = new ParamFile
+            {
+                Root = new ParamClass("rootClass", new ParamEntry[]
+                {
+                    new ParamValue("model", @"\TF11_vests\models\Assaulter\old.p3d"),
+                    new ParamValue("picture", @"TF11_vests\data\Base\_co.paa"),
+                    new ParamValue("external1", @"a3\data_f\env_co.paa"),
+                    new ParamValue("external2", @"tf11_materials\vests\v_nohq.paa")
+                })
+            };
+            var binary = SerializeParamFile(config);
+
+            var entry = new DummyFileEntry("config.bin", binary);
+            var updater = new ConfigReferenceUpdater("TF11_vests");
+
+            var pathMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [@"models/Assaulter/old.p3d"] = "models/Assaulter/new.p3d",
+                [@"data/Base/_co.paa"] = "data/Base/vest_co.paa"
+            };
+
+            var result = updater.UpdateReferences(entry, pathMap);
+            Assert.NotNull(result);
+
+            var reloaded = DeserializeParamFile(result);
+            Assert.Equal(@"\tf11_vests\models\assaulter\new.p3d", reloaded.Root.GetValue<string>("model"));
+            Assert.Equal(@"tf11_vests\data\base\vest_co.paa", reloaded.Root.GetValue<string>("picture"));
+            Assert.Equal(@"a3\data_f\env_co.paa", reloaded.Root.GetValue<string>("external1"));
+            Assert.Equal(@"tf11_materials\vests\v_nohq.paa", reloaded.Root.GetValue<string>("external2"));
+        }
+
         // --- Helpers ---
 
         private static byte[] SerializeParamFile(ParamFile config)

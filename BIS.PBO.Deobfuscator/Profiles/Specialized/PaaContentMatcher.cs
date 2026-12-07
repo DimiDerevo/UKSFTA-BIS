@@ -44,7 +44,11 @@ namespace BIS.PBO.Deobfuscator.Profiles.Specialized
                 var index = kvp.Key;
                 var desiredName = kvp.Value;
 
-                var uniqueName = GetUniqueName(desiredName, usedNames);
+                var orphanDir = GetDirectory(pbo.Files[index].FileName);
+                var matchedFile = Path.GetFileName(desiredName.Replace('\\', '/'));
+                var scopedDesired = string.IsNullOrEmpty(orphanDir) ? matchedFile : $"{orphanDir}/{matchedFile}";
+
+                var uniqueName = GetUniqueName(scopedDesired, usedNames);
                 result.RecoveredNames[index] = uniqueName.ToLowerInvariant();
                 usedNames.Add(uniqueName);
                 applied[index] = uniqueName;
@@ -107,7 +111,7 @@ namespace BIS.PBO.Deobfuscator.Profiles.Specialized
             return matches;
         }
 
-        private static string GetUniqueName(string desiredName, HashSet<string> usedNames)
+        internal static string GetUniqueName(string desiredName, HashSet<string> usedNames)
         {
             if (!usedNames.Contains(desiredName))
                 return desiredName;
@@ -117,18 +121,30 @@ namespace BIS.PBO.Deobfuscator.Profiles.Specialized
             var ext = Path.GetExtension(desiredName);
             dir = dir.Replace('\\', '/');
 
+            var texSuffix = GetTextureSuffix(desiredName);
+            string stemPart;
+            string typeSuffix;
+            if (!string.IsNullOrEmpty(texSuffix) && nameWithoutExt.Length > texSuffix.Length)
+            {
+                stemPart = nameWithoutExt[..^texSuffix.Length];
+                typeSuffix = nameWithoutExt[^texSuffix.Length..];
+            }
+            else
+            {
+                stemPart = nameWithoutExt;
+                typeSuffix = "";
+            }
+
             for (int suffix = 2; suffix < 100; suffix++)
             {
-                var candidate = string.IsNullOrEmpty(dir)
-                    ? $"{nameWithoutExt}_{suffix}{ext}"
-                    : $"{dir}/{nameWithoutExt}_{suffix}{ext}";
+                var fileName = $"{stemPart}_{suffix}{typeSuffix}{ext}";
+                var candidate = string.IsNullOrEmpty(dir) ? fileName : $"{dir}/{fileName}";
                 if (!usedNames.Contains(candidate))
                     return candidate;
             }
 
-            return string.IsNullOrEmpty(dir)
-                ? $"{nameWithoutExt}_{Guid.NewGuid().ToString("N")[..8]}{ext}"
-                : $"{dir}/{nameWithoutExt}_{Guid.NewGuid().ToString("N")[..8]}{ext}";
+            var fallbackFile = $"{stemPart}_{Guid.NewGuid().ToString("N")[..8]}{typeSuffix}{ext}";
+            return string.IsNullOrEmpty(dir) ? fallbackFile : $"{dir}/{fallbackFile}";
         }
 
         private static string? ComputePixelHash(IPBOFileEntry file)
@@ -192,8 +208,9 @@ namespace BIS.PBO.Deobfuscator.Profiles.Specialized
                             byte b = argbPixels[offset];
                             byte g = argbPixels[offset + 1];
                             byte r = argbPixels[offset + 2];
+                            float a = argbPixels[offset + 3] / 255f;
                             // ARGB32 little-endian: [0]=B, [1]=G, [2]=R, [3]=A
-                            sum += 0.299f * r + 0.587f * g + 0.114f * b;
+                            sum += (0.299f * r + 0.587f * g + 0.114f * b) * a;
                             count++;
                         }
                     }
@@ -202,6 +219,73 @@ namespace BIS.PBO.Deobfuscator.Profiles.Specialized
             }
 
             return signature;
+        }
+
+        public static double PearsonCorrelation(float[] a, float[] b)
+        {
+            if (a.Length != b.Length || a.Length == 0)
+                return 0;
+
+            double meanA = 0, meanB = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                meanA += a[i];
+                meanB += b[i];
+            }
+            meanA /= a.Length;
+            meanB /= b.Length;
+
+            double dot = 0, varA = 0, varB = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                double da = a[i] - meanA;
+                double db = b[i] - meanB;
+                dot += da * db;
+                varA += da * da;
+                varB += db * db;
+            }
+
+            if (varA < 1e-3 || varB < 1e-3)
+                return 0;
+
+            return dot / Math.Sqrt(varA * varB);
+        }
+
+        private static string GetDirectory(string path)
+        {
+            var norm = path.Replace('\\', '/');
+            var slash = norm.LastIndexOf('/');
+            return slash >= 0 ? norm.Substring(0, slash) : "";
+        }
+
+        private static readonly string[] KnownTextureSuffixes =
+        {
+            "_dtsmdi", "_ti_ca", "_nohq", "_smdi", "_lco", "_mco", "_sky",
+            "_co", "_ca", "_as", "_mc", "_dt"
+        };
+
+        private static string GetTextureSuffix(string path)
+        {
+            var stem = Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
+            foreach (var suffix in KnownTextureSuffixes)
+            {
+                if (stem.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                    return suffix;
+            }
+            return "";
+        }
+
+        private static bool HasSignificantTransparency(byte[] argbPixels)
+        {
+            int sampled = 0;
+            int transparent = 0;
+            for (int idx = 0; idx + 3 < argbPixels.Length; idx += 64) // every 16th pixel (16 * 4 bytes)
+            {
+                sampled++;
+                if (argbPixels[idx + 3] < 240)
+                    transparent++;
+            }
+            return sampled > 0 && (double)transparent / sampled >= 0.05;
         }
 
         public static double CosineSimilarity(float[] a, float[] b)
@@ -228,7 +312,7 @@ namespace BIS.PBO.Deobfuscator.Profiles.Specialized
             var matches = new Dictionary<int, string>();
 
             // Phase 1: Build block signatures from recovered .paa files
-            var knownSignatures = new List<(float[] Signature, string Name)>();
+            var knownSignatures = new List<(float[] Signature, string Name, int Width, int Height, bool HasTransparency, string Suffix)>();
             for (int i = 0; i < pbo.Files.Count; i++)
             {
                 if (result.FilteredOut.Contains(i))
@@ -243,7 +327,13 @@ namespace BIS.PBO.Deobfuscator.Profiles.Specialized
                     continue;
 
                 var sig = ComputeBlockSignature(decoded.Value.Pixels, decoded.Value.Width, decoded.Value.Height, gridSize);
-                knownSignatures.Add((sig, recoveredName));
+                knownSignatures.Add((
+                    sig,
+                    recoveredName,
+                    decoded.Value.Width,
+                    decoded.Value.Height,
+                    HasSignificantTransparency(decoded.Value.Pixels),
+                    GetTextureSuffix(recoveredName)));
             }
 
             if (knownSignatures.Count == 0)
@@ -266,21 +356,41 @@ namespace BIS.PBO.Deobfuscator.Profiles.Specialized
                     continue;
 
                 var orphanSig = ComputeBlockSignature(decoded.Value.Pixels, decoded.Value.Width, decoded.Value.Height, gridSize);
+                bool orphanTransparency = HasSignificantTransparency(decoded.Value.Pixels);
+                var orphanSuffix = GetTextureSuffix(pbo.Files[i].RawFileName);
+                if (string.IsNullOrEmpty(orphanSuffix))
+                    orphanSuffix = GetTextureSuffix(name);
 
-                double bestScore = 0;
+                double bestCorr = 0;
                 string? bestName = null;
-                foreach (var (sig, knownName) in knownSignatures)
+                foreach (var known in knownSignatures)
                 {
-                    var score = CosineSimilarity(orphanSig, sig);
-                    if (score > bestScore)
+                    if (decoded.Value.Width != known.Width || decoded.Value.Height != known.Height)
+                        continue;
+                    if (orphanTransparency != known.HasTransparency)
+                        continue;
+                    if (!string.IsNullOrEmpty(orphanSuffix) && !string.IsNullOrEmpty(known.Suffix) &&
+                        !string.Equals(orphanSuffix, known.Suffix, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var cos = CosineSimilarity(orphanSig, known.Signature);
+                    if (cos < threshold)
+                        continue;
+
+                    var corr = PearsonCorrelation(orphanSig, known.Signature);
+                    if (corr >= 0.90 && corr > bestCorr)
                     {
-                        bestScore = score;
-                        bestName = knownName;
+                        bestCorr = corr;
+                        bestName = known.Name;
                     }
                 }
 
-                if (bestScore >= threshold && bestName != null)
-                    matches[i] = bestName;
+                if (bestName != null)
+                {
+                    var orphanDir = GetDirectory(name);
+                    var matchedFile = Path.GetFileName(bestName.Replace('\\', '/'));
+                    matches[i] = string.IsNullOrEmpty(orphanDir) ? matchedFile : $"{orphanDir}/{matchedFile}";
+                }
             }
 
             return matches;
@@ -300,7 +410,11 @@ namespace BIS.PBO.Deobfuscator.Profiles.Specialized
                 var index = kvp.Key;
                 var desiredName = kvp.Value;
 
-                var uniqueName = GetUniqueName(desiredName, usedNames);
+                var orphanDir = GetDirectory(pbo.Files[index].FileName);
+                var matchedFile = Path.GetFileName(desiredName.Replace('\\', '/'));
+                var scopedDesired = string.IsNullOrEmpty(orphanDir) ? matchedFile : $"{orphanDir}/{matchedFile}";
+
+                var uniqueName = GetUniqueName(scopedDesired, usedNames);
                 result.RecoveredNames[index] = uniqueName.ToLowerInvariant();
                 usedNames.Add(uniqueName);
                 applied[index] = uniqueName;

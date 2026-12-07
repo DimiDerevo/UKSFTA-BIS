@@ -11,6 +11,13 @@ namespace BIS.PBO.Deobfuscator
 {
     public class RVMATReferenceUpdater : IReferenceUpdater
     {
+        private readonly string? _pboPrefix;
+
+        public RVMATReferenceUpdater(string? pboPrefix = null)
+        {
+            _pboPrefix = string.IsNullOrWhiteSpace(pboPrefix) ? null : pboPrefix;
+        }
+
         public byte[]? UpdateReferences(IPBOFileEntry fileEntry, Dictionary<string, string> pathMap)
         {
             var ext = Path.GetExtension(fileEntry.FileName);
@@ -36,7 +43,7 @@ namespace BIS.PBO.Deobfuscator
             return Encoding.UTF8.GetBytes(text);
         }
 
-        private static bool ReplacePaths(ParamClass cls, Dictionary<string, string> pathMap)
+        private bool ReplacePaths(ParamClass cls, Dictionary<string, string> pathMap)
         {
             bool modified = false;
 
@@ -55,8 +62,11 @@ namespace BIS.PBO.Deobfuscator
                             var val = pv.Value.Value as string;
                             if (val != null)
                             {
-                                var normalized = val.Replace('\\', '/');
-                                if (TryResolvePath(normalized, pathMap, out string newPath))
+                                string? newPath;
+                                bool resolved = _pboPrefix != null
+                                    ? ReferencePathHelper.TryResolveAndFormat(val, pathMap, _pboPrefix, skipIdentity: false, allowReverseSuffix: false, out newPath)
+                                    : TryResolvePath(val.Replace('\\', '/'), pathMap, out newPath);
+                                if (resolved && newPath != null)
                                 {
                                     pv.Value.SetValue(newPath);
                                     modified = true;
@@ -80,7 +90,7 @@ namespace BIS.PBO.Deobfuscator
             return modified;
         }
 
-        private static bool ReplaceInArray(List<RawValue> entries, Dictionary<string, string> pathMap)
+        private bool ReplaceInArray(List<RawValue> entries, Dictionary<string, string> pathMap)
         {
             bool modified = false;
             foreach (var rv in entries)
@@ -90,8 +100,11 @@ namespace BIS.PBO.Deobfuscator
                     var val = rv.Value as string;
                     if (val != null)
                     {
-                        var normalized = val.Replace('\\', '/');
-                        if (TryResolvePath(normalized, pathMap, out string newPath))
+                        string? newPath;
+                        bool resolved = _pboPrefix != null
+                            ? ReferencePathHelper.TryResolveAndFormat(val, pathMap, _pboPrefix, skipIdentity: false, allowReverseSuffix: false, out newPath)
+                            : TryResolvePath(val.Replace('\\', '/'), pathMap, out newPath);
+                        if (resolved && newPath != null)
                         {
                             rv.SetValue(newPath);
                             modified = true;

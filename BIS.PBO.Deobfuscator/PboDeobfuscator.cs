@@ -19,7 +19,7 @@ namespace BIS.PBO.Deobfuscator
     public class PboDeobfuscator
     {
         private readonly List<IObfuscationProfile> _profiles;
-        private readonly List<IReferenceUpdater> _referenceUpdaters;
+        private readonly List<IReferenceUpdater> _customReferenceUpdaters = new List<IReferenceUpdater>();
 
         public PboDeobfuscator()
         {
@@ -29,12 +29,6 @@ namespace BIS.PBO.Deobfuscator
                 new ModularSuffixRecoveryProfile(),
                 new SuffixRecoveryProfile(),
                 new HeuristicFallbackProfile()
-            };
-            _referenceUpdaters = new List<IReferenceUpdater>
-            {
-                new P3DTextureReferenceUpdater(),
-                new RVMATReferenceUpdater(),
-                new ConfigReferenceUpdater()
             };
         }
 
@@ -48,7 +42,7 @@ namespace BIS.PBO.Deobfuscator
 
         public void RegisterReferenceUpdater(IReferenceUpdater updater)
         {
-            _referenceUpdaters.Add(updater);
+            _customReferenceUpdaters.Add(updater);
         }
 
         /// <summary>
@@ -283,8 +277,16 @@ namespace BIS.PBO.Deobfuscator
             }
 
             // Collect modified entry content from reference updaters
+            var activeUpdaters = new List<IReferenceUpdater>
+            {
+                new P3DTextureReferenceUpdater(pbo.Prefix),
+                new RVMATReferenceUpdater(pbo.Prefix),
+                new ConfigReferenceUpdater(pbo.Prefix)
+            };
+            activeUpdaters.AddRange(_customReferenceUpdaters);
+
             var modifiedData = new Dictionary<int, byte[]>();
-            foreach (var updater in _referenceUpdaters)
+            foreach (var updater in activeUpdaters)
             {
                 foreach (var (idx, entry) in keep)
                 {

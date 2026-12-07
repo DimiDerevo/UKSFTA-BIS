@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Xunit;
+using BIS.P3D.Conversion;
 using BIS.P3D.MLOD;
+using BIS.P3D.ODOL;
 using BIS.Core.Math;
 using BIS.Core.Streams;
 using BIS.PBO;
@@ -233,6 +235,120 @@ namespace BIS.PBO.Deobfuscator.Test.Profiles.Specialized
             // TryResolvePath does NOT check (only contentFile.EndsWith(keyFile)).
             // For now, this returns null until TryResolvePath is extended.
             Assert.Null(result);
+        }
+
+        [Fact]
+        public void UpdateReferences_WithPrefix_PreservesPrefixAndBackslashes_IgnoresExternalAddons()
+        {
+            var data = CreateMlodBytes(
+                texture: @"TF11_vests\data\Base\old_co.paa",
+                material: @"a3\data_f\default.rvmat"
+            );
+
+            var pathMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["data/Base/old_co.paa"] = "data/Base/new_co.paa"
+            };
+
+            var entry = new DummyFileEntry("model.p3d", data);
+            var updater = new P3DTextureReferenceUpdater("TF11_vests");
+            var result = updater.UpdateReferences(entry, pathMap);
+
+            Assert.NotNull(result);
+
+            var updated = new BIS.P3D.P3D(new MemoryStream(result));
+            var lod = (P3DM_LOD)updated.LODs.First();
+            Assert.Equal(@"tf11_vests\data\base\new_co.paa", lod.Faces[0].Texture);
+            Assert.Equal(@"a3\data_f\default.rvmat", lod.Faces[0].Material);
+        }
+
+        [Fact]
+        public void UpdateReferencesInPlace_OdolEmbeddedMaterial_UpdatesStagesTiAndSurfaceWithPrefix()
+        {
+            var lod = CreateSingleFaceLod(1.0f, @"TF11_vests\data\Base\old_co.paa", @"TF11_vests\data\Base\old.rvmat");
+            var odol = MLOD2ODOL.Convert(new MLOD(new[] { lod }), 75);
+            odol.Lods[0].Materials[0] = CreateEmbeddedMaterialV10(
+                materialName: @"TF11_vests\data\Base\old.rvmat",
+                surfaceFile: @"TF11_vests\data\Base\old.bisurf",
+                stageTextures: new[]
+                {
+                    @"TF11_vests\data\Base\old_nohq.paa",
+                    "#(argb,8,8,3)color(0.5,0.5,0.5,1,dt)",
+                    @"a3\data_f\env_land_ca.paa"
+                },
+                tiTexture: @"TF11_vests\data\Base\old_ti_ca.paa");
+
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriterEx(ms, true))
+                odol.Write(w);
+            ms.Position = 0;
+
+            var p3d = new BIS.P3D.P3D(ms);
+            var pathMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["data/Base/old_co.paa"] = "data/Base/new_co.paa",
+                ["data/Base/old.rvmat"] = "data/Base/new.rvmat",
+                ["data/Base/old.bisurf"] = "data/Base/new.bisurf",
+                ["data/Base/old_nohq.paa"] = "data/Base/new_nohq.paa",
+                ["data/Base/old_ti_ca.paa"] = "data/Base/new_ti_ca.paa"
+            };
+
+            bool modified = new P3DTextureReferenceUpdater("TF11_vests").UpdateReferencesInPlace(p3d, pathMap);
+            Assert.True(modified);
+
+            var mat = p3d.ODOL.Lods[0].Materials[0];
+            Assert.Equal(@"tf11_vests\data\base\new.rvmat", mat.MaterialName);
+            Assert.Equal(@"tf11_vests\data\base\new.bisurf", mat.SurfaceFile);
+            Assert.Equal(@"tf11_vests\data\base\new_nohq.paa", mat.StageTextures[0].Texture);
+            Assert.Equal("#(argb,8,8,3)color(0.5,0.5,0.5,1,dt)", mat.StageTextures[1].Texture);
+            Assert.Equal(@"a3\data_f\env_land_ca.paa", mat.StageTextures[2].Texture);
+            Assert.Equal(@"tf11_vests\data\base\new_ti_ca.paa", mat.StageTI.Texture);
+
+            var rvmatText = RvmatExtractor.Serialize(mat);
+            Assert.Contains(@"tf11_vests\data\base\new.bisurf", rvmatText);
+            Assert.Contains(@"tf11_vests\data\base\new_ti_ca.paa", rvmatText);
+        }
+
+        private static EmbeddedMaterial CreateEmbeddedMaterialV10(
+            string materialName, string surfaceFile, string[] stageTextures, string tiTexture)
+        {
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriterEx(ms, true))
+            {
+                w.WriteAsciiz(materialName);
+                w.Write(10u); // Version
+                for (int i = 0; i < 6 * 4; i++) w.Write(1.0f); // 6 ColorP
+                w.Write(1.0f); // SpecularPower
+                w.Write(0u); // PixelShader
+                w.Write(0u); // VertexShader
+                w.Write(1u); // MainLight
+                w.Write(1u); // FogMode
+                w.WriteAsciiz(surfaceFile);
+                w.Write(0u); // NRenderFlags
+                w.Write(0u); // RenderFlags
+                w.Write((uint)stageTextures.Length); // NStages
+                w.Write((uint)stageTextures.Length); // NTexGens
+                for (int i = 0; i < stageTextures.Length; i++)
+                {
+                    w.Write(3u); // TextureFilter
+                    w.WriteAsciiz(stageTextures[i]);
+                    w.Write((uint)i); // StageID
+                }
+                for (int i = 0; i < stageTextures.Length; i++)
+                {
+                    w.Write(1u); // UvSource = tex
+                    // 4x3 Matrix3P (12 floats)
+                    w.Write(1f); w.Write(0f); w.Write(0f);
+                    w.Write(0f); w.Write(1f); w.Write(0f);
+                    w.Write(0f); w.Write(0f); w.Write(1f);
+                    w.Write(0f); w.Write(0f); w.Write(0f);
+                }
+                w.Write(3u); // StageTI TextureFilter
+                w.WriteAsciiz(tiTexture);
+                w.Write(0u); // StageTI StageID
+            }
+            ms.Position = 0;
+            return new EmbeddedMaterial(new BinaryReaderEx(ms));
         }
 
         // ─── Helpers ───

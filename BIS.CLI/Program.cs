@@ -1392,13 +1392,15 @@ static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, stri
     }
 
     // Run reference updaters on each entry
+    // When debinarizing (!keepBinarized), P3D references are updated in-place
+    // right before ODOL->MLOD conversion to avoid redundant ODOL re-serialization.
+    var p3dUpdater = new P3DTextureReferenceUpdater(pbo.Prefix);
     var modifiedData = new Dictionary<int, byte[]>();
-    var updaters = new List<IReferenceUpdater>
-    {
-        new P3DTextureReferenceUpdater(),
-        new RVMATReferenceUpdater(),
-        new ConfigReferenceUpdater()
-    };
+    var updaters = new List<IReferenceUpdater>();
+    if (keepBinarized)
+        updaters.Add(p3dUpdater);
+    updaters.Add(new RVMATReferenceUpdater(pbo.Prefix));
+    updaters.Add(new ConfigReferenceUpdater(pbo.Prefix));
 
     for (int i = 0; i < pbo.Files.Count; i++)
     {
@@ -1517,8 +1519,9 @@ static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, stri
                         if (sidecars && !File.Exists(path + ".cfg"))
                             File.WriteAllText(path + ".cfg", BIS.WRP.Conversion.WrpSidecarExtractor.SerializeSidecar(oprw), new System.Text.UTF8Encoding(false));
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        Terminal.Warning($"Failed to debinarize WRP '{outputName}': {ex.Message} (wrote original bytes)");
                         File.WriteAllBytes(path, rawBytes);
                     }
                 }
@@ -1529,7 +1532,7 @@ static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, stri
             }
             else
             {
-                var mlodBytes = TryConvertP3DToMLOD(rawBytes, out var odol);
+                var mlodBytes = TryConvertP3DToMLOD(rawBytes, outputName, p3dUpdater, pathMap, out var odol);
                 File.WriteAllBytes(path, mlodBytes ?? rawBytes);
 
                 if (odol != null)
@@ -1589,9 +1592,9 @@ static int DeobfuscatedExtract(BIS.PBO.PBO pbo, DeobfuscationResult result, stri
                     File.WriteAllText(rtmPath + ".cfg", RtmDebinarizer.SerializeSidecar(rtmb, skel?.Name));
                 continue;
             }
-            catch
+            catch (Exception ex)
             {
-                // Fall back to raw BMTR bytes if conversion fails
+                Terminal.Warning($"Failed to debinarize RTM '{Path.GetRelativePath(outDir, rtmPath)}': {ex.Message} (wrote original bytes)");
             }
         }
         File.WriteAllBytes(rtmPath, rawBytes);
@@ -1715,7 +1718,7 @@ static string? SafeCombine(string rootDir, string bisRelPath, string? stripPrefi
             rel = rel[(normPrefix.Length + 1)..];
     }
 
-    if (string.IsNullOrWhiteSpace(rel)) return null;
+    if (string.IsNullOrWhiteSpace(rel) || rel.IndexOfAny(['?', '*', '<', '>', '|', '"']) >= 0) return null;
 
     var fullRoot = Path.GetFullPath(rootDir);
     if (!fullRoot.EndsWith(Path.DirectorySeparatorChar))
@@ -1725,14 +1728,20 @@ static string? SafeCombine(string rootDir, string bisRelPath, string? stripPrefi
     return combined.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) ? combined : null;
 }
 
-static byte[]? TryConvertP3DToMLOD(byte[] p3dData, out BIS.P3D.ODOL.ODOL? odol)
+static byte[]? TryConvertP3DToMLOD(
+    byte[] p3dData,
+    string displayPath,
+    P3DTextureReferenceUpdater p3dUpdater,
+    Dictionary<string, string> pathMap,
+    out BIS.P3D.ODOL.ODOL? odol)
 {
     odol = null;
     try
     {
         using var ms = new MemoryStream(p3dData);
         var p3d = new P3D(ms);
-        if (p3d.IsODOLFormat)
+        bool modified = p3dUpdater.UpdateReferencesInPlace(p3d, pathMap);
+        if (p3d.IsODOLFormat && p3d.ODOL != null)
         {
             odol = p3d.ODOL;
             var mlod = ODOL2MLOD.Convert(p3d.ODOL);
@@ -1740,10 +1749,17 @@ static byte[]? TryConvertP3DToMLOD(byte[] p3dData, out BIS.P3D.ODOL.ODOL? odol)
             mlod.WriteToStream(outMs);
             return outMs.ToArray();
         }
+        if (p3d.IsMLODFormat && p3d.MLOD != null && modified)
+        {
+            using var outMs = new MemoryStream();
+            p3d.MLOD.WriteToStream(outMs);
+            return outMs.ToArray();
+        }
     }
-    catch
+    catch (Exception ex)
     {
-        // Conversion failed — caller falls back to original data
+        odol = null;
+        Terminal.Warning($"Failed to debinarize P3D '{displayPath}': {ex.Message} (wrote original bytes)");
     }
     return null;
 }

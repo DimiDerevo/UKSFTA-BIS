@@ -12,6 +12,13 @@ namespace BIS.PBO.Deobfuscator
 {
     public class P3DTextureReferenceUpdater : IReferenceUpdater
     {
+        private readonly string? _pboPrefix;
+
+        public P3DTextureReferenceUpdater(string? pboPrefix = null)
+        {
+            _pboPrefix = string.IsNullOrWhiteSpace(pboPrefix) ? null : pboPrefix;
+        }
+
         public byte[]? UpdateReferences(IPBOFileEntry fileEntry, Dictionary<string, string> pathMap)
         {
             var ext = Path.GetExtension(fileEntry.FileName);
@@ -29,53 +36,7 @@ namespace BIS.PBO.Deobfuscator
                 return null;
             }
 
-            bool modified = false;
-
-            foreach (var lod in p3d.LODs)
-            {
-                if (lod is LOD odolLod)
-                {
-                    for (int i = 0; i < odolLod.Textures.Length; i++)
-                    {
-                        var fixedPath = FixEncoding(odolLod.Textures[i]).Replace('\\', '/');
-                        if (TryResolvePath(fixedPath, pathMap, out string newPath))
-                        {
-                            odolLod.Textures[i] = newPath;
-                            modified = true;
-                        }
-                    }
-
-                    for (int i = 0; i < odolLod.Materials.Length; i++)
-                    {
-                        var fixedPath = FixEncoding(odolLod.Materials[i].MaterialName).Replace('\\', '/');
-                        if (TryResolvePath(fixedPath, pathMap, out string newPath))
-                        {
-                            odolLod.Materials[i].MaterialName = newPath;
-                            modified = true;
-                        }
-                    }
-                }
-
-                if (lod is P3DM_LOD mlodLod)
-                {
-                    for (int i = 0; i < mlodLod.Faces.Length; i++)
-                    {
-                        var face = mlodLod.Faces[i];
-                        var texNorm = FixEncoding(face.Texture).Replace('\\', '/');
-                        if (TryResolvePath(texNorm, pathMap, out string newTex))
-                        {
-                            face.Texture = newTex;
-                            modified = true;
-                        }
-                        var matNorm = FixEncoding(face.Material).Replace('\\', '/');
-                        if (TryResolvePath(matNorm, pathMap, out string newMat))
-                        {
-                            face.Material = newMat;
-                            modified = true;
-                        }
-                    }
-                }
-            }
+            bool modified = UpdateReferencesInPlace(p3d, pathMap);
 
             if (!modified)
                 return null;
@@ -86,6 +47,114 @@ namespace BIS.PBO.Deobfuscator
                 p3d.Write(writer);
             }
             return ms.ToArray();
+        }
+
+        public bool UpdateReferencesInPlace(BIS.P3D.P3D p3d, Dictionary<string, string> pathMap)
+        {
+            bool modified = false;
+
+            foreach (var lod in p3d.LODs)
+            {
+                if (lod is LOD odolLod)
+                {
+                    if (odolLod.Textures != null)
+                    {
+                        for (int i = 0; i < odolLod.Textures.Length; i++)
+                        {
+                            if (TryUpdatePath(odolLod.Textures[i], pathMap, out string newPath))
+                            {
+                                odolLod.Textures[i] = newPath;
+                                modified = true;
+                            }
+                        }
+                    }
+
+                    if (odolLod.Materials != null)
+                    {
+                        for (int i = 0; i < odolLod.Materials.Length; i++)
+                        {
+                            var mat = odolLod.Materials[i];
+                            if (mat == null) continue;
+
+                            if (TryUpdatePath(mat.MaterialName, pathMap, out string newMatName))
+                            {
+                                mat.MaterialName = newMatName;
+                                modified = true;
+                            }
+
+                            if (TryUpdatePath(mat.SurfaceFile, pathMap, out string newSurface))
+                            {
+                                mat.SurfaceFile = newSurface;
+                                modified = true;
+                            }
+
+                            if (mat.StageTextures != null)
+                            {
+                                foreach (var st in mat.StageTextures)
+                                {
+                                    if (st != null && TryUpdatePath(st.Texture, pathMap, out string newStageTex))
+                                    {
+                                        st.Texture = newStageTex;
+                                        modified = true;
+                                    }
+                                }
+                            }
+
+                            if (mat.StageTI != null && TryUpdatePath(mat.StageTI.Texture, pathMap, out string newTiTex))
+                            {
+                                mat.StageTI.Texture = newTiTex;
+                                modified = true;
+                            }
+                        }
+                    }
+                }
+
+                if (lod is P3DM_LOD mlodLod)
+                {
+                    for (int i = 0; i < mlodLod.Faces.Length; i++)
+                    {
+                        var face = mlodLod.Faces[i];
+                        if (TryUpdatePath(face.Texture, pathMap, out string newTex))
+                        {
+                            face.Texture = newTex;
+                            modified = true;
+                        }
+                        if (TryUpdatePath(face.Material, pathMap, out string newMat))
+                        {
+                            face.Material = newMat;
+                            modified = true;
+                        }
+                    }
+                }
+            }
+
+            return modified;
+        }
+
+        private bool TryUpdatePath(string? rawValue, Dictionary<string, string> pathMap, out string updated)
+        {
+            updated = string.Empty;
+            if (string.IsNullOrWhiteSpace(rawValue) || rawValue.StartsWith('#'))
+                return false;
+
+            var decoded = FixEncoding(rawValue);
+            string? resolved;
+            bool ok = _pboPrefix != null
+                ? ReferencePathHelper.TryResolveAndFormat(decoded, pathMap, _pboPrefix, skipIdentity: false, allowReverseSuffix: false, out resolved)
+                : TryResolvePath(decoded.Replace('\\', '/'), pathMap, out resolved);
+
+            if (!ok || resolved == null)
+            {
+                if (!string.Equals(decoded, rawValue, StringComparison.Ordinal))
+                {
+                    updated = decoded;
+                    return true;
+                }
+                return false;
+            }
+
+            updated = resolved;
+            return true;
         }
 
         /// <summary>

@@ -328,5 +328,29 @@ namespace BIS.P3D.Test.Conversion
             Assert.NotNull(odol);
             Assert.Empty(odol.Lods);
         }
+
+        [Fact]
+        public void Roundtrip_OdolV75_WriteAndRead_Succeeds()
+        {
+            var points = new[] { P(0, 0, 0), P(1, 0, 0), P(0, 1, 0) };
+            var normals = new[] { Normal, Normal, Normal };
+            var faces = new[] { MakeTri(TV0, TV1, TV2, "tex.paa", "mat.rvmat") };
+            var mlod = new Mlod(new[] { MakeLod(1.0f, points, normals, faces, null) });
+
+            var odol = MLOD2ODOL.Convert(mlod, 75);
+            using var ms = new System.IO.MemoryStream();
+            using (var writer = new BIS.Core.Streams.BinaryWriterEx(ms, true))
+                odol.Write(writer);
+
+            ms.Position = 0;
+            var readP3d = new BIS.P3D.P3D(ms);
+            Assert.True(readP3d.IsODOLFormat);
+            Assert.Equal(75, readP3d.Version);
+
+            var roundtrip = ODOL2MLOD.Convert(readP3d.ODOL);
+            Assert.Single(roundtrip.Lods);
+            Assert.Equal(3, roundtrip.Lods[0].Points.Length);
+            Assert.Single(roundtrip.Lods[0].Faces);
+        }
     }
 }

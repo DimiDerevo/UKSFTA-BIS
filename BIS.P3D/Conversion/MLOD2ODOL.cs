@@ -27,6 +27,12 @@ namespace BIS.P3D.Conversion
             // ODOL content (mirrors ODOL.WriteContent binary format)
             w.Write(version);
 
+            if (version >= 75)
+            {
+                w.Write(0u);
+                w.Write(0u);
+            }
+
             if (version >= 59) w.Write(0u); // AppID
             if (version >= 58) w.WriteAsciiz(""); // MuzzleFlash
 
